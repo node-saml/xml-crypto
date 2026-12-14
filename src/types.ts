@@ -13,7 +13,8 @@ export type ErrorFirstCallback<T> = (err: Error | null, result?: T) => void;
 /**
  * An attribute that holds an element's ID, as `SignedXml` adds it to an element that has none.
  * A string, or an object without `namespaceUri`, is added in no namespace; an attribute in a
- * namespace needs a `prefix` to be added with.
+ * namespace needs a `prefix` to be added with, and signing throws if the element already binds
+ * that prefix to another namespace.
  */
 export type SignatureIdAttributeType =
   | string

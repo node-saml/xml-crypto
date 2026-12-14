@@ -46,18 +46,32 @@ function findSignatureElements(node: Node): Element[] {
 
 // Matches what idAttributeXPath selects: unlike findAttr, an unprefixed attribute is in no
 // namespace, whatever its element's is: https://www.w3.org/TR/xml-names/#defaulting
+function isIdAttribute(
+  attr: Attr,
+  { localName, namespaceUri }: Exclude<IdAttributeType, string>,
+): boolean {
+  return (
+    attr.localName === localName &&
+    (namespaceUri === undefined || (attr.namespaceURI || null) === (namespaceUri || null))
+  );
+}
+
 function findIdAttribute(element: Element, idAttribute: IdAttributeType): Attr | null {
   if (typeof idAttribute === "string") {
     return utils.findAttr(element, idAttribute);
   }
-  const { localName, namespaceUri } = idAttribute;
-  return (
-    Array.from(element.attributes).find(
-      (attr) =>
-        attr.localName === localName &&
-        (namespaceUri === undefined || (attr.namespaceURI || null) === (namespaceUri || null)),
-    ) ?? null
-  );
+  return Array.from(element.attributes).find((attr) => isIdAttribute(attr, idAttribute)) ?? null;
+}
+
+// A literal cannot escape the quote that delimits it: https://www.w3.org/TR/xpath-10/#NT-Literal
+function xpathStringLiteral(value: string): string {
+  if (!value.includes("'")) {
+    return `'${value}'`;
+  }
+  if (!value.includes('"')) {
+    return `"${value}"`;
+  }
+  return `concat('${value.split("'").join(`',"'",'`)}')`;
 }
 
 function idAttributeXPath(idAttribute: IdAttributeType, value: string): string {
@@ -66,7 +80,9 @@ function idAttributeXPath(idAttribute: IdAttributeType, value: string): string {
       ? { localName: idAttribute, namespaceUri: undefined }
       : idAttribute;
   const namespaceTest =
-    namespaceUri === undefined ? "" : ` and namespace-uri(.)='${namespaceUri ?? ""}'`;
+    namespaceUri === undefined
+      ? ""
+      : ` and namespace-uri(.)=${xpathStringLiteral(namespaceUri ?? "")}`;
   return `//*[@*[local-name(.)='${localName}'${namespaceTest}]='${value}']`;
 }
 
@@ -774,11 +790,13 @@ export class SignedXml {
       const uri = ref.uri?.[0] === "#" ? ref.uri.substring(1) : ref.uri;
 
       for (const idAttr of this.idAttributes) {
-        const elemId =
+        const isReferenced =
           typeof idAttr === "string"
-            ? elem.getAttribute(idAttr)
-            : (findIdAttribute(elem, idAttr)?.value ?? null);
-        if (uri === elemId) {
+            ? elem.getAttribute(idAttr) === uri
+            : Array.from(elem.attributes).some(
+                (attr) => isIdAttribute(attr, idAttr) && attr.value === uri,
+              );
+        if (isReferenced) {
           ref.xpath = idAttributeXPath(idAttr, uri);
           break; // found the correct element, no need to check further
         }
@@ -1837,6 +1855,14 @@ export class SignedXml {
       if (typeof idAttribute === "string") {
         node.setAttribute(idAttribute, id);
       } else if ("prefix" in idAttribute && idAttribute.prefix) {
+        const boundNamespace = node.lookupNamespaceURI(idAttribute.prefix);
+        if (boundNamespace != null && boundNamespace !== idAttribute.namespaceUri) {
+          throw new Error(
+            `Cannot add the ${idAttribute.prefix}:${idAttribute.localName} attribute from idAttributes[0] to an element: ` +
+              `the prefix ${idAttribute.prefix} is bound to ${boundNamespace} there, not to ${idAttribute.namespaceUri}. ` +
+              "Use another prefix, or give every signed element an ID before signing.",
+          );
+        }
         node.setAttributeNS(
           "http://www.w3.org/2000/xmlns/",
           `xmlns:${idAttribute.prefix}`,

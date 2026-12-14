@@ -98,6 +98,38 @@ describe("SignedXml idAttributes", function () {
     ).to.be.false;
   });
 
+  it("matches a namespaceUri that contains quote characters", function () {
+    for (const namespaceUri of ["urn:o'brien", `urn:o'brien"quoted"`]) {
+      const options = { idAttributes: [{ prefix: "ns", localName: "customId", namespaceUri }] };
+      const declared = namespaceUri.replace(/"/g, "&quot;");
+      const signedXml = sign(
+        `<root xmlns:ns="${declared}"><item ns:customId="v">trusted</item></root>`,
+        [exclusiveC14n],
+        options,
+      );
+
+      expect(verify(signedXml, options).valid, namespaceUri).to.be.true;
+      expect(
+        verify(signedXml, {
+          idAttributes: [{ localName: "customId", namespaceUri: `${namespaceUri}'` }],
+        }).valid,
+        namespaceUri,
+      ).to.be.false;
+    }
+  });
+
+  it("rejects a reference that different entries resolve to different elements", function () {
+    const customId = { prefix: "ns", localName: "customId", namespaceUri: "urn:test" };
+    const wrapped = sign(withNamespacedId, [exclusiveC14n], { idAttributes: [customId] }).replace(
+      "</item>",
+      '</item><item customId="v">forged</item>',
+    );
+
+    expect(() =>
+      verify(wrapped, { idAttributes: [customId, { localName: "customId", namespaceUri: null }] }),
+    ).to.throw("signature wrapping attack");
+  });
+
   it("validates an element by the entry in its namespace in validateElementAgainstReferences()", function () {
     const customId = { prefix: "ns", localName: "customId", namespaceUri: "urn:test" };
     // Inclusive C14N renders xmlns:other only when the ID resolves the element's ancestors.
@@ -110,6 +142,22 @@ describe("SignedXml idAttributes", function () {
     const verifier = new SignedXml({
       idAttributes: [{ localName: "customId", namespaceUri: "urn:other" }, customId],
     });
+    verifier.loadSignature(verifier.findSignatures(doc)[0]);
+
+    /* eslint-disable-next-line deprecation/deprecation */
+    const ref = verifier.validateElementAgainstReferences("//*[local-name(.)='item']", doc);
+
+    expect(ref.uri).to.equal("#v");
+  });
+
+  it("validates an element by any attribute an entry matches in validateElementAgainstReferences()", function () {
+    const signedXml = sign(
+      '<root xmlns:a="urn:a" xmlns:b="urn:b" xmlns:other="urn:other"><item a:customId="x" b:customId="v">trusted</item></root>',
+      [inclusiveC14n],
+      { idAttributes: [{ prefix: "b", localName: "customId", namespaceUri: "urn:b" }] },
+    );
+    const doc = new xmldom.DOMParser().parseFromString(signedXml);
+    const verifier = new SignedXml({ idAttributes: [{ localName: "customId" }] });
     verifier.loadSignature(verifier.findSignatures(doc)[0]);
 
     /* eslint-disable-next-line deprecation/deprecation */
@@ -151,6 +199,29 @@ describe("SignedXml idAttributes", function () {
         idAttributes: [{ localName: "customId", namespaceUri: "urn:test" }],
       }),
     ).to.throw("a prefix is required when namespaceUri is provided");
+  });
+
+  it("refuses to add a first entry whose prefix the element binds to another namespace", function () {
+    const options = { idAttributes: [{ prefix: "p", localName: "Id", namespaceUri: "urn:id" }] };
+
+    for (const xml of [
+      '<root xmlns:p="urn:other"><item p:kept="k">trusted</item></root>',
+      '<root><item xmlns:p="urn:other">trusted</item></root>',
+    ]) {
+      expect(() => sign(xml, [exclusiveC14n], options), xml).to.throw(
+        "the prefix p is bound to urn:other there",
+      );
+    }
+  });
+
+  it("adds the first entry when its prefix is already bound to its namespace", function () {
+    const signedXml = sign('<root xmlns:p="urn:id"><item>trusted</item></root>', [exclusiveC14n], {
+      idAttributes: [{ prefix: "p", localName: "Id", namespaceUri: "urn:id" }],
+    });
+
+    expect(signedXml).to.contain('p:Id="_0"');
+    expect(verify(signedXml, { idAttributes: [{ localName: "Id", namespaceUri: "urn:id" }] }).valid)
+      .to.be.true;
   });
 
   it("refuses to add an ID when idAttributes is empty", function () {
