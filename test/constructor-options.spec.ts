@@ -50,6 +50,12 @@ describe("SignedXml constructor options", function () {
     expect(result.signedReferences).to.deep.equal(['<item AssertionID="item-1">trusted</item>']);
   });
 
+  it("verifies when idAttribute repeats one of the default ID attributes", function () {
+    const signedXml = sign('<root><item Id="item-1">trusted</item></root>', [exclusiveC14n]);
+
+    expect(verify(signedXml, { idAttribute: "Id" }).valid).to.be.true;
+  });
+
   it("applies implicitTransforms when verifying", function () {
     const embedded = sign('<root><item Id="item">trusted</item></root>', [
       envelopedSignature,
