@@ -4,6 +4,7 @@ import { expect } from "chai";
 import { SignedXml, SignedXmlOptions } from "../src/index";
 
 const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
+const inclusiveC14n = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const envelopedSignature = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 
 function sign(xml: string, transforms: string[], options: SignedXmlOptions = {}) {
@@ -95,6 +96,26 @@ describe("SignedXml idAttributes", function () {
       verify(signedXml, { idAttributes: [{ localName: "customId", namespaceUri: "urn:other" }] })
         .valid,
     ).to.be.false;
+  });
+
+  it("validates an element by the entry in its namespace in validateElementAgainstReferences()", function () {
+    const customId = { prefix: "ns", localName: "customId", namespaceUri: "urn:test" };
+    // Inclusive C14N renders xmlns:other only when the ID resolves the element's ancestors.
+    const signedXml = sign(
+      '<root xmlns:ns="urn:test" xmlns:other="urn:other"><item ns:customId="v">trusted</item></root>',
+      [inclusiveC14n],
+      { idAttributes: [customId] },
+    );
+    const doc = new xmldom.DOMParser().parseFromString(signedXml);
+    const verifier = new SignedXml({
+      idAttributes: [{ localName: "customId", namespaceUri: "urn:other" }, customId],
+    });
+    verifier.loadSignature(verifier.findSignatures(doc)[0]);
+
+    /* eslint-disable-next-line deprecation/deprecation */
+    const ref = verifier.validateElementAgainstReferences("//*[local-name(.)='item']", doc);
+
+    expect(ref.uri).to.equal("#v");
   });
 
   it("matches an entry with a null namespaceUri only in no namespace", function () {
