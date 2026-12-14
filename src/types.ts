@@ -10,6 +10,27 @@ import * as crypto from "crypto";
 
 export type ErrorFirstCallback<T> = (err: Error | null, result?: T) => void;
 
+/**
+ * An attribute that holds an element's ID, as `SignedXml` adds it to an element that has none.
+ * A string, or an object without `namespaceUri`, is added in no namespace; an attribute in a
+ * namespace needs a `prefix` to be added with.
+ */
+export type SignatureIdAttributeType =
+  | string
+  | { prefix?: undefined; localName: string; namespaceUri?: null }
+  | { prefix: string; localName: string; namespaceUri: string };
+
+/**
+ * An attribute that holds an element's ID, as references are resolved against it. A string, or
+ * an object whose `namespaceUri` is `undefined`, matches the local name in any namespace. An
+ * object whose `namespaceUri` is a string matches only that namespace, and `null` only an
+ * attribute in no namespace, which is what an unprefixed attribute is.
+ */
+export type VerificationIdAttributeType =
+  string | { localName: string; namespaceUri?: string | null };
+
+export type IdAttributeType = SignatureIdAttributeType | VerificationIdAttributeType;
+
 export type CanonicalizationAlgorithmType =
   | "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
   | "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments"
@@ -83,6 +104,12 @@ export interface ObjectAttributes {
 export interface SignedXmlOptions {
   idMode?: "wssecurity";
   idAttribute?: string;
+  /**
+   * The attributes that hold an element's ID, looked up in order. When signing, an element that
+   * has none of them gets the first.
+   * @default {@link SignedXml.getDefaultIdAttributes}
+   */
+  idAttributes?: IdAttributeType[];
   privateKey?: crypto.KeyLike;
   publicCert?: crypto.KeyLike;
   signatureAlgorithm?: SignatureAlgorithmType;

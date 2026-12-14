@@ -63,3 +63,86 @@ describe("SignedXml constructor options", function () {
     expect(withImplicit.signedReferences).to.deep.equal(['<item Id="item">trusted</item>']);
   });
 });
+
+describe("SignedXml idAttributes", function () {
+  const withNamespacedId = '<root xmlns:ns="urn:test"><item ns:customId="v">trusted</item></root>';
+  const withUnprefixedId = '<root><item customId="v">trusted</item></root>';
+
+  it("adds Id, not idAttribute, to an element that has no ID", function () {
+    const signedXml = sign("<root><item>trusted</item></root>", [exclusiveC14n], {
+      idAttribute: "AssertionID",
+    });
+
+    expect(signedXml).to.contain('<item Id="_0">');
+    expect(verify(signedXml).valid).to.be.true;
+  });
+
+  it("matches a string entry in any namespace", function () {
+    const options = { idAttributes: ["customId"] };
+    const signedXml = sign(withNamespacedId, [exclusiveC14n], options);
+
+    expect(signedXml).to.contain('URI="#v"');
+    expect(verify(signedXml, options).valid).to.be.true;
+  });
+
+  it("matches an entry with a namespaceUri only in that namespace", function () {
+    const customId = { prefix: "ns", localName: "customId", namespaceUri: "urn:test" };
+    const signedXml = sign(withNamespacedId, [exclusiveC14n], { idAttributes: [customId] });
+
+    expect(signedXml).to.contain('URI="#v"');
+    expect(verify(signedXml, { idAttributes: [customId] }).valid).to.be.true;
+    expect(
+      verify(signedXml, { idAttributes: [{ localName: "customId", namespaceUri: "urn:other" }] })
+        .valid,
+    ).to.be.false;
+  });
+
+  it("matches an entry with a null namespaceUri only in no namespace", function () {
+    const options = { idAttributes: [{ localName: "customId", namespaceUri: null }] };
+    const signedUnprefixed = sign(withUnprefixedId, [exclusiveC14n], options);
+    const signedNamespaced = sign(withNamespacedId, [exclusiveC14n], options);
+    const signedByAnyNamespace = sign(withNamespacedId, [exclusiveC14n], {
+      idAttributes: ["customId"],
+    });
+
+    expect(signedUnprefixed).to.contain('URI="#v"');
+    expect(verify(signedUnprefixed, options).valid).to.be.true;
+    expect(signedNamespaced).to.contain('<item ns:customId="v" customId="_0">');
+    expect(verify(signedNamespaced, options).valid).to.be.true;
+    expect(verify(signedByAnyNamespace, options).valid).to.be.false;
+  });
+
+  it("adds the first entry, with its prefix, to an element that has no ID", function () {
+    const wsu =
+      "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
+    const signedXml = sign("<root><item>trusted</item></root>", [exclusiveC14n], {
+      idAttributes: [{ prefix: "wsu", localName: "Id", namespaceUri: wsu }],
+    });
+
+    expect(signedXml).to.match(/<item xmlns:wsu="[^"]+" wsu:Id="_0">/);
+    expect(verify(signedXml, { idAttributes: [{ localName: "Id", namespaceUri: wsu }] }).valid).to
+      .be.true;
+  });
+
+  it("refuses to add a first entry that has a namespaceUri but no prefix", function () {
+    expect(() =>
+      sign("<root><item>trusted</item></root>", [exclusiveC14n], {
+        idAttributes: [{ localName: "customId", namespaceUri: "urn:test" }],
+      }),
+    ).to.throw("a prefix is required when namespaceUri is provided");
+  });
+
+  it("refuses to add an ID when idAttributes is empty", function () {
+    expect(() =>
+      sign("<root><item>trusted</item></root>", [exclusiveC14n], { idAttributes: [] }),
+    ).to.throw("`idAttributes` is empty");
+  });
+
+  it("does not change the array passed as idAttributes", function () {
+    const idAttributes = ["customId"];
+
+    new SignedXml({ idAttribute: "AssertionID", idAttributes });
+
+    expect(idAttributes).to.deep.equal(["customId"]);
+  });
+});

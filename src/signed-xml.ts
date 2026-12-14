@@ -8,11 +8,13 @@ import type {
   GetKeyInfoContentArgs,
   HashAlgorithm,
   HashAlgorithmType,
+  IdAttributeType,
   ObjectAttributes,
   Reference,
   SignatureAlgorithm,
   SignatureAlgorithmType,
   SignedXmlOptions,
+  VerificationIdAttributeType,
 } from "./types";
 
 import * as isDomNode from "@xmldom/is-dom-node";
@@ -40,6 +42,32 @@ function findSignatureElements(node: Node): Element[] {
   );
   isDomNode.assertIsArrayOfNodes(signatures);
   return signatures.filter(isDomNode.isElementNode);
+}
+
+// Matches what idAttributeXPath selects: unlike findAttr, an unprefixed attribute is in no
+// namespace, whatever its element's is: https://www.w3.org/TR/xml-names/#defaulting
+function findIdAttribute(element: Element, idAttribute: IdAttributeType): Attr | null {
+  if (typeof idAttribute === "string") {
+    return utils.findAttr(element, idAttribute);
+  }
+  const { localName, namespaceUri } = idAttribute;
+  return (
+    Array.from(element.attributes).find(
+      (attr) =>
+        attr.localName === localName &&
+        (namespaceUri === undefined || (attr.namespaceURI || null) === (namespaceUri || null)),
+    ) ?? null
+  );
+}
+
+function idAttributeXPath(idAttribute: IdAttributeType, value: string): string {
+  const { localName, namespaceUri } =
+    typeof idAttribute === "string"
+      ? { localName: idAttribute, namespaceUri: undefined }
+      : idAttribute;
+  const namespaceTest =
+    namespaceUri === undefined ? "" : ` and namespace-uri(.)='${namespaceUri ?? ""}'`;
+  return `//*[@*[local-name(.)='${localName}'${namespaceTest}]='${value}']`;
 }
 
 // SignatureValue is base64Binary, so whitespace in it carries no value:
@@ -134,8 +162,16 @@ const warnEnvelopedSignatureAfterCanonicalization = deprecate(
 );
 
 export class SignedXml {
+  /**
+   * Planned for deprecation. Use `idAttributes` instead, with the value
+   * `[{ prefix: "wsu", localName: "Id", namespaceUri: "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" }]`.
+   */
   idMode?: "wssecurity";
-  idAttributes: string[];
+  /**
+   * The attributes that resolve reference URIs: the `idAttributes` option, preceded by the
+   * `idAttribute` option when it is given.
+   */
+  idAttributes: IdAttributeType[];
   /**
    * A {@link Buffer} or pem encoded {@link String} containing your private key
    */
@@ -237,6 +273,12 @@ export class SignedXml {
 
   static noop = () => null;
 
+  static getDefaultIdAttributes(): VerificationIdAttributeType[] {
+    return ["Id", "ID", "id"];
+  }
+
+  private readonly idAttributeToCreate: IdAttributeType | undefined;
+
   /**
    * The SignedXml constructor provides an abstraction for sign and verify xml documents. The object is constructed using
    * @param options {@link SignedXmlOptions}
@@ -245,6 +287,7 @@ export class SignedXml {
     const {
       idMode,
       idAttribute,
+      idAttributes,
       privateKey,
       publicCert,
       signatureAlgorithm,
@@ -259,7 +302,9 @@ export class SignedXml {
 
     // Options
     this.idMode = idMode;
-    this.idAttributes = ["Id", "ID", "id"];
+    const configuredIdAttributes = idAttributes ?? SignedXml.getDefaultIdAttributes();
+    this.idAttributeToCreate = configuredIdAttributes[0];
+    this.idAttributes = [...configuredIdAttributes];
     if (idAttribute) {
       this.idAttributes.unshift(idAttribute);
     }
@@ -728,10 +773,13 @@ export class SignedXml {
     for (const ref of this.getReferences()) {
       const uri = ref.uri?.[0] === "#" ? ref.uri.substring(1) : ref.uri;
 
-      for (const attr of this.idAttributes) {
-        const elemId = elem.getAttribute(attr);
+      for (const idAttr of this.idAttributes) {
+        const elemId =
+          typeof idAttr === "string"
+            ? elem.getAttribute(idAttr)
+            : (findIdAttribute(elem, idAttr)?.value ?? null);
         if (uri === elemId) {
-          ref.xpath = `//*[@*[local-name(.)='${attr}']='${uri}']`;
+          ref.xpath = idAttributeXPath(idAttr, uri);
           break; // found the correct element, no need to check further
         }
       }
@@ -765,8 +813,8 @@ export class SignedXml {
       throw new Error("Cannot validate a uri with quotes inside it");
     } else {
       let num_elements_for_id = 0;
-      for (const attr of this.idAttributes) {
-        const tmp_elemXpath = `//*[@*[local-name(.)='${attr}']='${uri}']`;
+      for (const idAttr of this.idAttributes) {
+        const tmp_elemXpath = idAttributeXPath(idAttr, uri);
         const tmp_elem = xpath.select(tmp_elemXpath, doc);
         if (utils.isArrayHasLength(tmp_elem)) {
           num_elements_for_id += tmp_elem.length;
@@ -1755,7 +1803,7 @@ export class SignedXml {
       );
     } else {
       this.idAttributes.some((idAttribute) => {
-        attr = utils.findAttr(node, idAttribute);
+        attr = findIdAttribute(node, idAttribute);
         return !!attr; // This will break the loop as soon as a truthy attr is found.
       });
     }
@@ -1779,7 +1827,34 @@ export class SignedXml {
         id,
       );
     } else {
-      node.setAttribute("Id", id);
+      const idAttribute = this.idAttributeToCreate;
+      if (idAttribute === undefined) {
+        throw new Error(
+          "Cannot add an Id attribute to an element that has none: `idAttributes` is empty. " +
+            "Give it at least one entry, or give every signed element an ID before signing.",
+        );
+      }
+      if (typeof idAttribute === "string") {
+        node.setAttribute(idAttribute, id);
+      } else if ("prefix" in idAttribute && idAttribute.prefix) {
+        node.setAttributeNS(
+          "http://www.w3.org/2000/xmlns/",
+          `xmlns:${idAttribute.prefix}`,
+          idAttribute.namespaceUri,
+        );
+        node.setAttributeNS(
+          idAttribute.namespaceUri,
+          `${idAttribute.prefix}:${idAttribute.localName}`,
+          id,
+        );
+      } else if (typeof idAttribute.namespaceUri === "string") {
+        throw new Error(
+          `Cannot add the ${idAttribute.localName} attribute from idAttributes[0] to an element: ` +
+            "a prefix is required when namespaceUri is provided.",
+        );
+      } else {
+        node.setAttribute(idAttribute.localName, id);
+      }
     }
 
     return id;
