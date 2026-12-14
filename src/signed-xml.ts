@@ -1,18 +1,21 @@
-import type {
-  CanonicalizationAlgorithmType,
-  CanonicalizationOrTransformAlgorithmType,
-  CanonicalizationOrTransformationAlgorithm,
-  CanonicalizationOrTransformationAlgorithmProcessOptions,
-  ComputeSignatureOptions,
-  ErrorFirstCallback,
-  GetKeyInfoContentArgs,
-  HashAlgorithm,
-  HashAlgorithmType,
-  ObjectAttributes,
-  Reference,
-  SignatureAlgorithm,
-  SignatureAlgorithmType,
-  SignedXmlOptions,
+import {
+  type CanonicalizationAlgorithmMap,
+  type CanonicalizationAlgorithmType,
+  type CanonicalizationOrTransformAlgorithmType,
+  type CanonicalizationOrTransformationAlgorithm,
+  type CanonicalizationOrTransformationAlgorithmProcessOptions,
+  type ComputeSignatureOptions,
+  type ErrorFirstCallback,
+  type GetKeyInfoContentArgs,
+  type HashAlgorithmMap,
+  type HashAlgorithmType,
+  type ObjectAttributes,
+  type Reference,
+  type SignatureAlgorithmMap,
+  type SignatureAlgorithmType,
+  type SignedXmlOptions,
+  type TransformAlgorithmMap,
+  KeyType,
 } from "./types";
 
 import * as isDomNode from "@xmldom/is-dom-node";
@@ -40,6 +43,37 @@ function findSignatureElements(node: Node): Element[] {
   );
   isDomNode.assertIsArrayOfNodes(signatures);
   return signatures.filter(isDomNode.isElementNode);
+}
+
+// Only a map's own entries count, so that a document cannot name an inherited member such as
+// "constructor", and assertNoMixedKeyTypes() sees every algorithm a lookup can return.
+function findOwn<T>(map: Record<string, T>, name: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(map, name) ? map[name] : undefined;
+}
+
+// Verifying an HMAC against public key material is forgeable by anyone who has that material.
+function assertNoMixedKeyTypes(signatureAlgorithms: SignatureAlgorithmMap): void {
+  const names = Object.getOwnPropertyNames(signatureAlgorithms);
+  if (names.length < 2) {
+    return;
+  }
+  const keyTypes = names.map((name) => {
+    const keyType = new signatureAlgorithms[name]().getKeyType?.();
+    if (keyType === undefined) {
+      throw new Error(
+        "allowedSignatureAlgorithms holds more than one algorithm, so each must implement " +
+          `getKeyType() to show it does not mix HMAC with other algorithms; '${name}' does not.`,
+      );
+    }
+    return keyType;
+  });
+  if (keyTypes.includes(KeyType.SYMMETRIC) && keyTypes.some((type) => type !== KeyType.SYMMETRIC)) {
+    throw new Error(
+      "allowedSignatureAlgorithms must not enable symmetric (HMAC) signature algorithms " +
+        "alongside others: verifying an HMAC with public key material is a key-confusion " +
+        "vulnerability. Allow only symmetric algorithms, or call enableHMAC().",
+    );
+  }
 }
 
 // SignatureValue is base64Binary, so whitespace in it carries no value:
@@ -191,51 +225,82 @@ export class SignedXml {
   private signedReferences: string[] = [];
 
   /**
-   *  To add a new transformation algorithm create a new class that implements the {@link TransformationAlgorithm} interface, and register it here. More info: {@link https://github.com/node-saml/xml-crypto#customizing-algorithms|Customizing Algorithms}
+   * To add a new canonicalization or transformation algorithm create a new class that implements the {@link CanonicalizationOrTransformationAlgorithm} interface, and register it here or pass it in `allowedCanonicalizationAlgorithms`. More info: {@link https://github.com/node-saml/xml-crypto#customizing-algorithms|Customizing Algorithms}
    */
-  CanonicalizationAlgorithms: Record<
-    CanonicalizationOrTransformAlgorithmType,
-    new () => CanonicalizationOrTransformationAlgorithm
-  > = {
-    "http://www.w3.org/TR/2001/REC-xml-c14n-20010315": c14n.C14nCanonicalization,
-    "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments":
-      c14n.C14nCanonicalizationWithComments,
-    "http://www.w3.org/2001/10/xml-exc-c14n#": execC14n.ExclusiveCanonicalization,
-    "http://www.w3.org/2001/10/xml-exc-c14n#WithComments":
-      execC14n.ExclusiveCanonicalizationWithComments,
-    "http://www.w3.org/2000/09/xmldsig#enveloped-signature": envelopedSignatures.EnvelopedSignature,
-  };
-
-  // TODO: In v7.x we may consider deprecating sha1
+  CanonicalizationAlgorithms: CanonicalizationAlgorithmMap;
 
   /**
-   * To add a new hash algorithm create a new class that implements the {@link HashAlgorithm} interface, and register it here. More info: {@link https://github.com/node-saml/xml-crypto#customizing-algorithms|Customizing Algorithms}
+   * To add a new hash algorithm create a new class that implements the {@link HashAlgorithm} interface, and register it here or pass it in `allowedHashAlgorithms`. More info: {@link https://github.com/node-saml/xml-crypto#customizing-algorithms|Customizing Algorithms}
    */
-  HashAlgorithms: Record<HashAlgorithmType, new () => HashAlgorithm> = {
-    "http://www.w3.org/2000/09/xmldsig#sha1": hashAlgorithms.Sha1,
-    "http://www.w3.org/2001/04/xmlenc#sha256": hashAlgorithms.Sha256,
-    "http://www.w3.org/2001/04/xmlenc#sha512": hashAlgorithms.Sha512,
-  };
-
-  // TODO: In v7.x we may consider deprecating sha1
+  HashAlgorithms: HashAlgorithmMap;
 
   /**
-   * To add a new signature algorithm create a new class that implements the {@link SignatureAlgorithm} interface, and register it here. More info: {@link https://github.com/node-saml/xml-crypto#customizing-algorithms|Customizing Algorithms}
+   * To add a new signature algorithm create a new class that implements the {@link SignatureAlgorithm} interface, and register it here or pass it in `allowedSignatureAlgorithms`. More info: {@link https://github.com/node-saml/xml-crypto#customizing-algorithms|Customizing Algorithms}
    */
-  SignatureAlgorithms: Record<SignatureAlgorithmType, new () => SignatureAlgorithm> = {
-    "http://www.w3.org/2000/09/xmldsig#rsa-sha1": signatureAlgorithms.RsaSha1,
-    "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256": signatureAlgorithms.RsaSha256,
-    "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1": signatureAlgorithms.RsaSha256Mgf1,
-    "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512": signatureAlgorithms.RsaSha512,
-    // Disabled by default due to key confusion concerns.
-    // 'http://www.w3.org/2000/09/xmldsig#hmac-sha1': SignatureAlgorithms.HmacSha1
-  };
+  SignatureAlgorithms: SignatureAlgorithmMap;
+
+  /**
+   * The algorithms a Reference may transform with, from `allowedTransformAlgorithms`. When it is
+   * `undefined`, transforms are looked up in {@link CanonicalizationAlgorithms}.
+   */
+  TransformAlgorithms: TransformAlgorithmMap | undefined;
 
   static defaultNsForPrefix = {
     ds: "http://www.w3.org/2000/09/xmldsig#",
   };
 
   static noop = () => null;
+
+  static getDefaultCanonicalizationAlgorithms(): CanonicalizationAlgorithmMap {
+    return {
+      "http://www.w3.org/TR/2001/REC-xml-c14n-20010315": c14n.C14nCanonicalization,
+      "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments":
+        c14n.C14nCanonicalizationWithComments,
+      "http://www.w3.org/2001/10/xml-exc-c14n#": execC14n.ExclusiveCanonicalization,
+      "http://www.w3.org/2001/10/xml-exc-c14n#WithComments":
+        execC14n.ExclusiveCanonicalizationWithComments,
+    };
+  }
+
+  static getDefaultTransformAlgorithms(): TransformAlgorithmMap {
+    return SignedXml.withEnvelopedSignature(SignedXml.getDefaultCanonicalizationAlgorithms());
+  }
+
+  // TODO: In v7.x we may consider deprecating sha1
+  static getDefaultHashAlgorithms(): HashAlgorithmMap {
+    return {
+      "http://www.w3.org/2000/09/xmldsig#sha1": hashAlgorithms.Sha1,
+      "http://www.w3.org/2001/04/xmlenc#sha256": hashAlgorithms.Sha256,
+      "http://www.w3.org/2001/04/xmlenc#sha512": hashAlgorithms.Sha512,
+    };
+  }
+
+  // TODO: In v7.x we may consider deprecating sha1
+  static getDefaultAsymmetricSignatureAlgorithms(): SignatureAlgorithmMap {
+    return {
+      "http://www.w3.org/2000/09/xmldsig#rsa-sha1": signatureAlgorithms.RsaSha1,
+      "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256": signatureAlgorithms.RsaSha256,
+      "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1": signatureAlgorithms.RsaSha256Mgf1,
+      "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512": signatureAlgorithms.RsaSha512,
+    };
+  }
+
+  // Not a default of any instance: see enableHMAC()
+  static getDefaultSymmetricSignatureAlgorithms(): SignatureAlgorithmMap {
+    return {
+      "http://www.w3.org/2000/09/xmldsig#hmac-sha1": signatureAlgorithms.HmacSha1,
+    };
+  }
+
+  private static withEnvelopedSignature(
+    canonicalizationAlgorithms: CanonicalizationAlgorithmMap,
+  ): TransformAlgorithmMap {
+    return {
+      ...canonicalizationAlgorithms,
+      "http://www.w3.org/2000/09/xmldsig#enveloped-signature":
+        envelopedSignatures.EnvelopedSignature,
+    };
+  }
 
   /**
    * The SignedXml constructor provides an abstraction for sign and verify xml documents. The object is constructed using
@@ -255,6 +320,10 @@ export class SignedXml {
       getKeyInfoContent,
       getCertFromKeyInfo,
       objects,
+      allowedSignatureAlgorithms,
+      allowedHashAlgorithms,
+      allowedCanonicalizationAlgorithms,
+      allowedTransformAlgorithms,
     } = options;
 
     // Options
@@ -277,9 +346,20 @@ export class SignedXml {
     this.getKeyInfoContent = getKeyInfoContent ?? this.getKeyInfoContent;
     this.getCertFromKeyInfo = getCertFromKeyInfo ?? SignedXml.noop;
     this.objects = objects;
-    this.CanonicalizationAlgorithms;
-    this.HashAlgorithms;
-    this.SignatureAlgorithms;
+    this.CanonicalizationAlgorithms =
+      allowedCanonicalizationAlgorithms ?? SignedXml.getDefaultTransformAlgorithms();
+    this.HashAlgorithms = allowedHashAlgorithms ?? SignedXml.getDefaultHashAlgorithms();
+    if (allowedSignatureAlgorithms) {
+      assertNoMixedKeyTypes(allowedSignatureAlgorithms);
+    }
+    this.SignatureAlgorithms =
+      allowedSignatureAlgorithms ?? SignedXml.getDefaultAsymmetricSignatureAlgorithms();
+    // Without either allow-list, transforms are looked up in CanonicalizationAlgorithms, which then
+    // holds both, so that what callers register there still applies to transforms.
+    this.TransformAlgorithms =
+      allowedTransformAlgorithms ??
+      (allowedCanonicalizationAlgorithms &&
+        SignedXml.withEnvelopedSignature(allowedCanonicalizationAlgorithms));
   }
 
   /**
@@ -288,9 +368,7 @@ export class SignedXml {
    * This enables HMAC and disables other signing algorithms.
    */
   enableHMAC(): void {
-    this.SignatureAlgorithms = {
-      "http://www.w3.org/2000/09/xmldsig#hmac-sha1": signatureAlgorithms.HmacSha1,
-    };
+    this.SignatureAlgorithms = SignedXml.getDefaultSymmetricSignatureAlgorithms();
     this.getKeyInfoContent = SignedXml.noop;
   }
 
@@ -590,7 +668,10 @@ export class SignedXml {
 
     const c14nOptions = this.findSignedInfoAncestorContext(doc);
 
-    return this.getCanonXml([this.canonicalizationAlgorithm], signedInfo[0], c14nOptions);
+    return this.canonicalize([this.canonicalizationAlgorithm], signedInfo[0], c14nOptions, {
+      discardComments: false,
+      findAlgorithm: (name) => this.findCanonicalizationAlgorithm(name),
+    });
   }
 
   // The checked document gives SignedInfo its inherited context, not wherever a loaded copy
@@ -637,7 +718,7 @@ export class SignedXml {
   // ones createReferences writes it under, so the digest matches the Transforms it serializes.
   private getSigningPrefixLists(ref: Reference): string[][] {
     return ref.transforms.map((transform) =>
-      isExclusiveC14n(this.findCanonicalizationAlgorithm(transform).getAlgorithmName())
+      isExclusiveC14n(this.findTransformAlgorithm(transform).getAlgorithmName())
         ? ref.inclusiveNamespacesPrefixList
         : [],
     );
@@ -681,7 +762,7 @@ export class SignedXml {
     if (name == null) {
       throw new Error("signatureAlgorithm is required");
     }
-    const algo = this.SignatureAlgorithms[name];
+    const algo = findOwn(this.SignatureAlgorithms, name);
     if (algo) {
       return new algo();
     } else {
@@ -691,7 +772,7 @@ export class SignedXml {
 
   private findCanonicalizationAlgorithm(name: CanonicalizationOrTransformAlgorithmType) {
     if (name != null) {
-      const algo = this.CanonicalizationAlgorithms[name];
+      const algo = findOwn(this.CanonicalizationAlgorithms, name);
       if (algo) {
         return new algo();
       }
@@ -700,8 +781,19 @@ export class SignedXml {
     throw new Error(`canonicalization algorithm '${name}' is not supported`);
   }
 
+  private findTransformAlgorithm(name: CanonicalizationOrTransformAlgorithmType) {
+    if (this.TransformAlgorithms == null) {
+      return this.findCanonicalizationAlgorithm(name);
+    }
+    const algo = findOwn(this.TransformAlgorithms, name);
+    if (algo) {
+      return new algo();
+    }
+    throw new Error(`transform algorithm '${name}' is not supported`);
+  }
+
   private findHashAlgorithm(name: HashAlgorithmType) {
-    const algo = this.HashAlgorithms[name];
+    const algo = findOwn(this.HashAlgorithms, name);
     if (algo) {
       return new algo();
     } else {
@@ -851,6 +943,8 @@ export class SignedXml {
 
     if (isDomNode.isAttributeNode(node)) {
       this.canonicalizationAlgorithm = node.value as CanonicalizationAlgorithmType;
+      // Fails here, not mid-verification, when the algorithm is not allowed.
+      this.findCanonicalizationAlgorithm(this.canonicalizationAlgorithm);
     }
 
     const signatureAlgorithm = xpath.select1(
@@ -874,21 +968,26 @@ export class SignedXml {
     // API call to always return references that are loaded under the canonical `SignedInfo`
     // in the case that the client access the `.references` **before** signature verification.
 
-    // Ensure canonicalization algorithm is exclusive, otherwise we'd need the entire document
-    let canonicalizationAlgorithmForSignedInfo = this.canonicalizationAlgorithm;
-    if (
-      !canonicalizationAlgorithmForSignedInfo ||
-      canonicalizationAlgorithmForSignedInfo ===
-        "http://www.w3.org/TR/2001/REC-xml-c14n-20010315" ||
-      canonicalizationAlgorithmForSignedInfo ===
-        "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments"
-    ) {
-      canonicalizationAlgorithmForSignedInfo = "http://www.w3.org/2001/10/xml-exc-c14n#";
-    }
+    // Inclusive canonicalization would need the entire document, so exclusive canonicalization
+    // stands in for it. The document did not choose that, so no allow-list applies to it.
+    const canonicalizationAlgorithm = this.canonicalizationAlgorithm;
+    const exclusiveStandsIn =
+      !canonicalizationAlgorithm ||
+      canonicalizationAlgorithm === "http://www.w3.org/TR/2001/REC-xml-c14n-20010315" ||
+      canonicalizationAlgorithm === "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments";
+    const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
-    const temporaryCanonSignedInfo = this.getCanonXml(
-      [canonicalizationAlgorithmForSignedInfo],
+    const temporaryCanonSignedInfo = this.canonicalize(
+      [exclusiveStandsIn ? exclusiveC14n : canonicalizationAlgorithm],
       signedInfoNodes[0],
+      {},
+      {
+        discardComments: false,
+        findAlgorithm: (name) =>
+          exclusiveStandsIn && name === exclusiveC14n
+            ? new execC14n.ExclusiveCanonicalization()
+            : this.findCanonicalizationAlgorithm(name),
+      },
     );
     const temporaryCanonSignedInfoXml = new xmldom.DOMParser().parseFromString(
       temporaryCanonSignedInfo,
@@ -1506,7 +1605,7 @@ export class SignedXml {
         );
 
         for (const trans of ref.transforms || []) {
-          const transform = this.findCanonicalizationAlgorithm(trans);
+          const transform = this.findTransformAlgorithm(trans);
           const transformElem = signatureDoc.createElementNS(
             signatureNamespace,
             `${currentPrefix}Transform`,
@@ -1621,7 +1720,14 @@ export class SignedXml {
     {
       discardComments,
       prefixLists,
-    }: { discardComments: boolean; prefixLists?: ReadonlyArray<string[]> },
+      findAlgorithm = (name) => this.findTransformAlgorithm(name),
+    }: {
+      discardComments: boolean;
+      prefixLists?: ReadonlyArray<string[]>;
+      findAlgorithm?: (
+        name: CanonicalizationOrTransformAlgorithmType,
+      ) => CanonicalizationOrTransformationAlgorithm;
+    },
   ) {
     options.defaultNsForPrefix = options.defaultNsForPrefix ?? SignedXml.defaultNsForPrefix;
     options.ancestorXmlAttributes =
@@ -1679,7 +1785,7 @@ export class SignedXml {
       }
       // Each transform takes only the parameters of its own Transform:
       // https://www.w3.org/TR/xmldsig-core1/#sec-Transforms
-      transformedXml = this.findCanonicalizationAlgorithm(transformName).process(
+      transformedXml = findAlgorithm(transformName).process(
         transformedXml,
         prefixLists
           ? { ...transformOptions, inclusiveNamespacesPrefixList: prefixLists[index] ?? [] }
@@ -1687,10 +1793,12 @@ export class SignedXml {
       );
     }
 
+    // Looked up like the transforms, as loadReference() lists this conversion as one when verifying.
     if (isDomNode.isNodeLike(transformedXml)) {
-      transformedXml = this.findCanonicalizationAlgorithm(
-        "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
-      ).process(transformedXml, transformOptions);
+      transformedXml = findAlgorithm("http://www.w3.org/TR/2001/REC-xml-c14n-20010315").process(
+        transformedXml,
+        transformOptions,
+      );
     }
 
     return transformedXml.toString();
