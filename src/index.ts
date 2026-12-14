@@ -7,6 +7,7 @@ export {
   ExclusiveCanonicalization,
   ExclusiveCanonicalizationWithComments,
 } from "./exclusive-canonicalization";
+export { WS_SECURITY_ID_ATTRIBUTES } from "./id-attributes";
 export { SignedXml } from "./signed-xml";
 export * from "./types";
 

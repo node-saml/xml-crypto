@@ -8,6 +8,7 @@ import type {
   GetKeyInfoContentArgs,
   HashAlgorithm,
   HashAlgorithmType,
+  IdAttribute,
   ObjectAttributes,
   Reference,
   SignatureAlgorithm,
@@ -24,10 +25,11 @@ import * as c14n from "./c14n-canonicalization";
 import * as envelopedSignatures from "./enveloped-signature";
 import * as execC14n from "./exclusive-canonicalization";
 import * as hashAlgorithms from "./hash-algorithms";
+import * as ids from "./id-attributes";
 import * as signatureAlgorithms from "./signature-algorithms";
 import * as utils from "./utils";
 
-type SigningReferenceTarget = { node: Element; digestValue?: string };
+type SigningReferenceTarget = { node: Element; digestValue?: string; id?: string };
 type UnsignedSignature = { doc: Document; insertSignatureValue: () => void };
 type C14nOptionsWithXmlAttributes = CanonicalizationOrTransformationAlgorithmProcessOptions & {
   ancestorXmlAttributes?: utils.InheritedXmlAttribute[];
@@ -65,11 +67,67 @@ function decodeSignatureValue(signature: Node): Buffer {
   return Buffer.from(findSignatureValue(signature) ?? "", "base64");
 }
 
-const warnReferenceUriWithoutFragment = deprecate(
-  () => {},
-  'Resolving a `Reference` whose `URI` is neither empty nor starts with "#" as a same-document ID is deprecated, and such a signature will not verify in version 7.0. A same-document `URI` is empty, or "#" followed by an ID.',
-  "XML_CRYPTO_REFERENCE_URI_WITHOUT_FRAGMENT",
-);
+function signableUri(uri: string): ids.SameDocumentUri {
+  const parsed = ids.parseReferenceUri(uri);
+  switch (parsed.form) {
+    case "document":
+    case "id":
+      return parsed;
+    case "unsupported":
+      throw new Error(`A reference \`uri\` must be empty or "#" followed by an ID: ${uri}`);
+    case "xpointer":
+      throw new Error(
+        `Cannot sign a reference to "${uri}": it reads as an XPointer scheme, not as an ID`,
+      );
+    case "percentOrWhitespace":
+      throw new Error(
+        `Cannot sign a reference to "${uri}": another verifier may percent-decode the fragment or collapse its whitespace, and read another ID`,
+      );
+  }
+}
+
+// The signature is parsed apart from the document, and its nodes keep the namespaces they were
+// parsed with. DOM lookups and canonicalization read declarations from the tree instead, so each
+// prefix binding that the tree would not supply where the signature goes is declared where it is
+// used. The default namespace needs none: only declarations in the tree supply it.
+function declareSignatureNamespaces(element: Element, inScope: ReadonlyMap<string, string>): void {
+  const scope = new Map(inScope);
+  for (const attr of Array.from(element.attributes)) {
+    const prefix = utils.declaredPrefix(attr);
+    if (prefix === undefined) {
+      continue;
+    }
+    // xmldom accepts it: https://www.w3.org/TR/xml-names/#nsc-NoPrefixUndecl
+    if (prefix !== "" && attr.value === "") {
+      throw new Error(
+        `The signature content declares xmlns:${prefix}="", which Namespaces in XML 1.0 forbids`,
+      );
+    }
+    scope.set(prefix, attr.value);
+  }
+
+  for (const node of [element, ...Array.from(element.attributes)]) {
+    const { prefix, namespaceURI } = node;
+    if (!prefix || prefix === "xml" || prefix === "xmlns") {
+      continue;
+    }
+    if (!namespaceURI) {
+      throw new Error(
+        `The prefix "${prefix}" of ${node.nodeName} in the signature is bound to no namespace. Declare it in the signature content, where the signature is inserted, or in \`existingPrefixes\``,
+      );
+    }
+    if (scope.get(prefix) !== namespaceURI) {
+      element.setAttributeNS(utils.xmlnsNamespace, `xmlns:${prefix}`, namespaceURI);
+      scope.set(prefix, namespaceURI);
+    }
+  }
+
+  for (const child of Array.from(element.childNodes)) {
+    if (isDomNode.isElementNode(child)) {
+      declareSignatureNamespaces(child, scope);
+    }
+  }
+}
 
 const warnTransformWithoutAlgorithm = deprecate(
   () => {},
@@ -81,12 +139,6 @@ const warnLocationReferenceNotElement = deprecate(
   () => {},
   "A `location.reference` that selects a node other than an element is deprecated and will throw in version 7.0. Select the element to place the signature in or next to.",
   "XML_CRYPTO_LOCATION_REFERENCE_NOT_ELEMENT",
-);
-
-const warnEmptyUriNotDocumentElement = deprecate(
-  () => {},
-  '`isEmptyUri: true` on a reference whose `xpath` selects anything but the document element is deprecated and will throw in version 7.0. `URI=""` identifies the whole document, so the signature this produces does not verify.',
-  "XML_CRYPTO_EMPTY_URI_NOT_DOCUMENT_ELEMENT",
 );
 
 function certificatesToPublish(publicCert: string): string[] {
@@ -134,8 +186,7 @@ const warnEnvelopedSignatureAfterCanonicalization = deprecate(
 );
 
 export class SignedXml {
-  idMode?: "wssecurity";
-  idAttributes: string[];
+  private readonly resolvedIdAttributes: ReadonlyArray<Readonly<IdAttribute>>;
   /**
    * A {@link Buffer} or pem encoded {@link String} containing your private key
    */
@@ -180,7 +231,7 @@ export class SignedXml {
    */
   private references: Reference[] = [];
 
-  private loadedPrefixLists = new WeakMap<Reference, string[][]>();
+  private loadedReferences = new WeakMap<Reference, { prefixLists: string[][]; hasUri: boolean }>();
 
   /**
    * Contains the canonicalized XML of the references that were validly signed.
@@ -245,6 +296,7 @@ export class SignedXml {
     const {
       idMode,
       idAttribute,
+      idAttributes,
       privateKey,
       publicCert,
       signatureAlgorithm,
@@ -258,11 +310,7 @@ export class SignedXml {
     } = options;
 
     // Options
-    this.idMode = idMode;
-    this.idAttributes = ["Id", "ID", "id"];
-    if (idAttribute) {
-      this.idAttributes.unshift(idAttribute);
-    }
+    this.resolvedIdAttributes = ids.resolveIdAttributes({ idMode, idAttribute, idAttributes });
     this.privateKey = privateKey;
     this.publicCert = publicCert;
     this.signatureAlgorithm = signatureAlgorithm ?? this.signatureAlgorithm;
@@ -280,6 +328,14 @@ export class SignedXml {
     this.CanonicalizationAlgorithms;
     this.HashAlgorithms;
     this.SignatureAlgorithms;
+  }
+
+  /**
+   * The attributes that hold an element's ID, as the `idAttributes`, `idAttribute` or `idMode`
+   * option gave them. The list is frozen, and it cannot be replaced after construction.
+   */
+  get idAttributes(): ReadonlyArray<Readonly<IdAttribute>> {
+    return this.resolvedIdAttributes;
   }
 
   /**
@@ -517,9 +573,10 @@ export class SignedXml {
       this.loadReference(reference);
     }
 
+    const elementsById = ids.indexElementsById(doc, this.idAttributes);
     const canonReferences: string[] = [];
     for (const ref of this.references) {
-      const canonXml = this.validateReference(ref, doc);
+      const canonXml = this.validateReference(ref, doc, elementsById);
       if (canonXml === undefined) {
         // TODO: add this breaking change here later on for even more security: `this.references = [];`
 
@@ -611,13 +668,10 @@ export class SignedXml {
     };
   }
 
-  private getCanonReferenceXml(doc: Document, ref: Reference, node: Node) {
-    /**
-     * Search for ancestor namespaces before canonicalization.
-     */
-    if (Array.isArray(ref.transforms)) {
-      ref.ancestorNamespaces = utils.findAncestorNs(doc, ref.xpath, this.namespaceResolver);
-    }
+  private getCanonReferenceXml(ref: Reference, node: Node) {
+    ref.ancestorNamespaces = isDomNode.isElementNode(node)
+      ? utils.findAncestorNsForElement(node)
+      : [];
 
     const c14nOptions = {
       ancestorNamespaces: ref.ancestorNamespaces,
@@ -629,7 +683,7 @@ export class SignedXml {
     const discardComments = ref.uri === "" || ref.uri.startsWith("#");
     return this.canonicalize(ref.transforms, node, c14nOptions, {
       discardComments,
-      prefixLists: this.loadedPrefixLists.get(ref) ?? this.getSigningPrefixLists(ref),
+      prefixLists: this.loadedReferences.get(ref)?.prefixLists ?? this.getSigningPrefixLists(ref),
     });
   }
 
@@ -726,17 +780,7 @@ export class SignedXml {
 
     /* eslint-disable-next-line deprecation/deprecation */
     for (const ref of this.getReferences()) {
-      const uri = ref.uri?.[0] === "#" ? ref.uri.substring(1) : ref.uri;
-
-      for (const attr of this.idAttributes) {
-        const elemId = elem.getAttribute(attr);
-        if (uri === elemId) {
-          ref.xpath = `//*[@*[local-name(.)='${attr}']='${uri}']`;
-          break; // found the correct element, no need to check further
-        }
-      }
-
-      const canonXml = this.getCanonReferenceXml(doc, ref, elem);
+      const canonXml = this.getCanonReferenceXml(ref, elem);
       const hash = this.findHashAlgorithm(ref.digestAlgorithm);
       const digest = hash.getHash(canonXml);
 
@@ -748,47 +792,41 @@ export class SignedXml {
     throw new Error("No references passed validation");
   }
 
-  private validateReference(ref: Reference, doc: Document): string | undefined {
-    const uri = ref.uri?.[0] === "#" ? ref.uri.substring(1) : ref.uri;
-    let elem: xpath.SelectSingleReturnType = null;
-
-    // Only an empty URI and a fragment are same-document references:
-    // https://www.w3.org/TR/xmldsig-core1/#sec-ReferenceProcessingModel
-    if (uri !== "" && uri === ref.uri) {
-      warnReferenceUriWithoutFragment();
+  private findReferencedElement(
+    id: string,
+    elementsById: ReadonlyMap<string, Element[]>,
+  ): Element | null {
+    const elements = elementsById.get(id) ?? [];
+    if (elements.length > 1) {
+      throw new Error(
+        "Cannot validate a document which contains multiple elements with the " +
+          "same ID value, in order to prevent signature wrapping attack.",
+      );
     }
+    return elements[0] ?? null;
+  }
 
-    if (uri === "") {
-      elem = utils.hasDocumentLevelProcessingInstruction(doc) ? doc : xpath.select1("//*", doc);
-    } else if (uri?.indexOf("'") !== -1) {
-      // xpath injection
-      throw new Error("Cannot validate a uri with quotes inside it");
-    } else {
-      let num_elements_for_id = 0;
-      for (const attr of this.idAttributes) {
-        const tmp_elemXpath = `//*[@*[local-name(.)='${attr}']='${uri}']`;
-        const tmp_elem = xpath.select(tmp_elemXpath, doc);
-        if (utils.isArrayHasLength(tmp_elem)) {
-          num_elements_for_id += tmp_elem.length;
-
-          if (num_elements_for_id > 1) {
-            throw new Error(
-              "Cannot validate a document which contains multiple elements with the " +
-                "same value for the ID / Id / Id attributes, in order to prevent " +
-                "signature wrapping attack.",
-            );
-          }
-
-          elem = tmp_elem[0];
-          ref.xpath = tmp_elemXpath;
-        }
-      }
+  private validateReference(
+    ref: Reference,
+    doc: Document,
+    elementsById: ReadonlyMap<string, Element[]>,
+  ): string | undefined {
+    const hasUri = this.loadedReferences.get(ref)?.hasUri !== false;
+    const target = hasUri ? ids.parseReferenceUri(ref.uri) : undefined;
+    const referencedElement =
+      target?.form === "id" ? this.findReferencedElement(target.id, elementsById) : null;
+    let elem: Node | null = referencedElement;
+    if (target?.form === "document") {
+      elem = utils.hasDocumentLevelProcessingInstruction(doc) ? doc : doc.documentElement;
     }
 
     ref.getValidatedNode = deprecate((xpathSelector?: string) => {
       xpathSelector = xpathSelector || ref.xpath;
-      if (typeof xpathSelector !== "string" || ref.validationError != null) {
+      if (ref.validationError != null) {
         return null;
+      }
+      if (typeof xpathSelector !== "string") {
+        return referencedElement;
       }
       const selectedValue = xpath.select1(xpathSelector, doc);
       return isDomNode.isNodeLike(selectedValue) ? selectedValue : null;
@@ -796,13 +834,15 @@ export class SignedXml {
 
     if (!isDomNode.isNodeLike(elem)) {
       const validationError = new Error(
-        `invalid signature: the signature references an element with uri ${ref.uri} but could not find such element in the xml`,
+        hasUri
+          ? `invalid signature: the signature references an element with uri ${ref.uri} but could not find such element in the xml`
+          : "invalid signature: the signature has a reference without a URI attribute, which is not supported",
       );
       ref.validationError = validationError;
       return undefined;
     }
 
-    const canonXml = this.getCanonReferenceXml(doc, ref, elem);
+    const canonXml = this.getCanonReferenceXml(ref, elem);
     const hash = this.findHashAlgorithm(ref.digestAlgorithm);
     const digest = hash.getHash(canonXml);
 
@@ -915,7 +955,7 @@ export class SignedXml {
    * Load the reference xml node to a model
    *
    */
-  private loadReference(refNode: Node) {
+  private loadReference(refNode: Element) {
     let nodes = utils.findChildren(refNode, "DigestMethod");
     if (nodes.length === 0) {
       throw new Error(`could not find DigestMethod in reference ${refNode.toString()}`);
@@ -1000,19 +1040,21 @@ export class SignedXml {
     ) {
       transforms.push("http://www.w3.org/TR/2001/REC-xml-c14n-20010315");
     }
-    const refUri = isDomNode.isElementNode(refNode)
-      ? refNode.getAttribute("URI") || undefined
-      : undefined;
 
     this.addReference({
       transforms,
       digestAlgorithm: digestAlgo,
-      uri: refUri,
+      uri: refNode.getAttribute("URI") || undefined,
       digestValue,
       inclusiveNamespacesPrefixList,
       isEmptyUri: false,
     });
-    this.loadedPrefixLists.set(this.references[this.references.length - 1], prefixLists);
+    // A Reference without a URI leaves its target to the application, which has no way to name
+    // one here: https://www.w3.org/TR/xmldsig-core1/#sec-URI
+    this.loadedReferences.set(this.references[this.references.length - 1], {
+      prefixLists,
+      hasUri: refNode.hasAttribute("URI"),
+    });
   }
 
   /**
@@ -1021,10 +1063,13 @@ export class SignedXml {
    * @param xpath The XPath expression to select the XML nodes to be referenced.
    * @param transforms An array of transform algorithms to be applied to the selected nodes.
    * @param digestAlgorithm The digest algorithm to use for computing the digest value.
-   * @param uri The URI identifier for the reference. If empty, an empty URI will be used.
+   * @param uri The URI of the reference. Leave it out to reference each selected element by its
+   *   ID, which is added if the element has none. `#` followed by an ID is written as given, and
+   *   has to identify the one element that `xpath` selects.
    * @param digestValue The expected digest value for the reference.
    * @param inclusiveNamespacesPrefixList The prefix list for inclusive namespace canonicalization.
-   * @param isEmptyUri Indicates whether the URI is empty. Defaults to `false`.
+   * @param isEmptyUri Writes an empty URI, which references the whole document, so `xpath` has
+   *   to select the document element. Defaults to `false`.
    * @param id An optional `Id` attribute for the reference.
    * @param type An optional `Type` attribute for the reference.
    */
@@ -1219,6 +1264,18 @@ export class SignedXml {
     const attrs = options.attrs || {};
     const location = options.location || {};
     const existingPrefixes = options.existingPrefixes || {};
+    if ("" in existingPrefixes) {
+      throw new Error(
+        '`existingPrefixes` binds prefixes, and "" is none: signature content takes its default namespace from where the signature is inserted',
+      );
+    }
+    for (const [prefix, uri] of Object.entries(existingPrefixes)) {
+      if (uri === "") {
+        throw new Error(
+          `\`existingPrefixes\` binds the prefix "${prefix}" to an empty namespace, which Namespaces in XML 1.0 forbids`,
+        );
+      }
+    }
 
     this.namespaceResolver = {
       lookupNamespaceURI: function (prefix) {
@@ -1247,6 +1304,10 @@ export class SignedXml {
 
     const referenceTargets = new Map<Reference, SigningReferenceTarget[]>();
     for (const ref of this.getReferences()) {
+      if (ref.isEmptyUri && ref.uri !== "") {
+        throw new Error(`\`isEmptyUri: true\` cannot be combined with a \`uri\`: ${ref.uri}`);
+      }
+      signableUri(ref.uri);
       const nodes = xpath.selectWithResolver(ref.xpath ?? "", doc, this.namespaceResolver);
       isDomNode.assertIsArrayOfNodes(nodes);
       const targets = nodes.map((node) => {
@@ -1255,7 +1316,7 @@ export class SignedXml {
       });
       referenceTargets.set(ref, targets);
     }
-    this.ensureTargetsHaveIds(referenceTargets);
+    this.assignTargetIds(referenceTargets, ids.indexElementsById(doc, this.idAttributes));
 
     // Capture original with IDs (no sig yet)
     this.originalXmlWithIds = this.serialize(doc);
@@ -1284,21 +1345,6 @@ export class SignedXml {
     signatureXml += this.getObjects(prefix);
     signatureXml += `</${currentPrefix}Signature>`;
 
-    let existingPrefixesString = "";
-    Object.keys(existingPrefixes).forEach(function (key) {
-      existingPrefixesString += `xmlns:${key}="${existingPrefixes[key]}" `;
-    });
-
-    // A trick to remove the namespaces that already exist in the xml
-    // This only works if the prefix and namespace match with those in the xml
-    const dummySignatureWrapper = `<Dummy ${existingPrefixesString}>${signatureXml}</Dummy>`;
-    const nodeXml = new xmldom.DOMParser().parseFromString(dummySignatureWrapper);
-
-    // Because we are using a dummy wrapper hack described above, we know there will be a `firstChild`
-    // and that it will be an `Element` node.
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    const signatureElem = nodeXml.documentElement.firstChild! as Element;
-
     const referenceNode = xpath.select1(location.reference, doc);
 
     if (!isDomNode.isNodeLike(referenceNode)) {
@@ -1316,6 +1362,32 @@ export class SignedXml {
     if (!isDomNode.isElementNode(referenceNode)) {
       warnLocationReferenceNotElement();
     }
+
+    // The signature is parsed in the scope it is inserted into, so that its prefixes bind as they
+    // do once the signed document is parsed, except where `existingPrefixes` says otherwise.
+    const insertionParent =
+      location.action === "append" || location.action === "prepend"
+        ? referenceNode
+        : referenceNode.parentNode;
+    const documentBindings = isDomNode.isElementNode(insertionParent)
+      ? utils.findNamespaceBindings(insertionParent)
+      : new Map<string, string>();
+    const declarations = Array.from(
+      new Map([...documentBindings, ...Object.entries(existingPrefixes)]),
+    )
+      .filter(([, uri]) => uri !== "")
+      .map(
+        ([prefix, uri]) =>
+          `${prefix === "" ? "xmlns" : `xmlns:${prefix}`}="${utils.encodeSpecialCharactersInAttribute(uri)}"`,
+      );
+    const nodeXml = new xmldom.DOMParser().parseFromString(
+      `<Dummy ${declarations.join(" ")}>${signatureXml}</Dummy>`,
+    );
+
+    // The wrapper holds nothing but the signature, so its first child is the signature element.
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const signatureElem = nodeXml.documentElement.firstChild! as Element;
+    declareSignatureNamespaces(signatureElem, documentBindings);
 
     const previousSignatureNode = this.signatureNode;
     this.signatureNode = signatureElem;
@@ -1377,13 +1449,57 @@ export class SignedXml {
     return node.toString().replace(/\r/g, "&#xD;");
   }
 
-  private ensureTargetsHaveIds(referenceTargets: Map<Reference, SigningReferenceTarget[]>): void {
+  private assignTargetIds(
+    referenceTargets: Map<Reference, SigningReferenceTarget[]>,
+    elementsById: ReadonlyMap<string, Element[]>,
+  ): void {
     for (const [ref, targets] of referenceTargets) {
-      if (!ref.isEmptyUri) {
-        for (const { node } of targets) {
-          this.ensureHasId(node);
+      this.assertSelectionFitsUri(ref, targets);
+      if (ref.isEmptyUri) {
+        continue;
+      }
+      const uri = signableUri(ref.uri);
+      for (const target of targets) {
+        if (uri.form === "id") {
+          this.assertIdIdentifies(uri.id, target.node, elementsById);
+          target.id = uri.id;
+        } else {
+          target.id = this.ensureHasId(target.node, elementsById);
         }
       }
+    }
+  }
+
+  private assertSelectionFitsUri(ref: Reference, targets: SigningReferenceTarget[]): void {
+    if (ref.isEmptyUri && targets.some(({ node }) => node !== node.ownerDocument.documentElement)) {
+      throw new Error(
+        `\`isEmptyUri: true\` references the whole document, so \`xpath\` must select the document element: ${ref.xpath}`,
+      );
+    }
+    if (ref.uri !== "" && targets.length > 1) {
+      throw new Error(
+        `A reference with a \`uri\` must select exactly one element, but \`xpath\` selects ${targets.length}: ${ref.xpath}`,
+      );
+    }
+  }
+
+  private assertIdIdentifies(
+    id: string,
+    node: Element,
+    elementsById: ReadonlyMap<string, Element[]>,
+  ): void {
+    const uri = `#${id}`;
+    const elements = elementsById.get(id) ?? [];
+    if (elements.length === 0) {
+      throw new Error(`Cannot sign a reference to "${uri}": no element has that ID`);
+    }
+    if (elements.length > 1) {
+      throw new Error(`Cannot sign a reference to "${uri}": more than one element has that ID`);
+    }
+    if (elements[0] !== node) {
+      throw new Error(
+        `Cannot sign a reference to "${uri}": that ID belongs to another element than the one \`xpath\` selects`,
+      );
     }
   }
 
@@ -1449,8 +1565,11 @@ export class SignedXml {
         signatureContentTargets.set(ref, this.findSignatureContentTargets(ref, doc, signatureElem));
       }
     }
-    this.ensureTargetsHaveIds(signatureContentTargets);
+    if (signatureContentTargets.size > 0) {
+      this.assignTargetIds(signatureContentTargets, ids.indexElementsById(doc, this.idAttributes));
+    }
 
+    const referencedIds: Array<{ id: string; node: Element }> = [];
     for (const [ref, inputTargets] of referenceTargets) {
       const targets = signatureContentTargets.get(ref) ?? inputTargets;
 
@@ -1460,7 +1579,7 @@ export class SignedXml {
         );
       }
 
-      for (const { node, digestValue } of targets) {
+      for (const { node, digestValue, id } of targets) {
         // Must not be a reference to Signature, SignedInfo, or a child of SignedInfo
         if (
           node === signatureElem ||
@@ -1472,17 +1591,8 @@ export class SignedXml {
           );
         }
 
-        // Compute the target URI (ID already ensured earlier, extract it)
-        let targetUri: string;
-        if (ref.isEmptyUri) {
-          targetUri = "";
-          if (node !== node.ownerDocument.documentElement) {
-            warnEmptyUriNotDocumentElement();
-          }
-        } else {
-          const id = this.ensureHasId(node);
-          ref.uri = id;
-          targetUri = `#${id}`;
+        if (id !== undefined) {
+          referencedIds.push({ id, node });
         }
 
         // Create the reference element directly using DOM methods to avoid namespace issues
@@ -1490,7 +1600,7 @@ export class SignedXml {
           signatureNamespace,
           `${currentPrefix}Reference`,
         );
-        referenceElem.setAttribute("URI", targetUri);
+        referenceElem.setAttribute("URI", id === undefined ? "" : `#${id}`);
 
         if (ref.id) {
           referenceElem.setAttribute("Id", ref.id);
@@ -1552,6 +1662,15 @@ export class SignedXml {
         // Append the reference element to SignedInfo
         signedInfoNode.appendChild(referenceElem);
       }
+    }
+
+    // The Id of a Reference is an ID as well, so this waits until every Reference is in place.
+    if (referencedIds.length === 0) {
+      return;
+    }
+    const elementsById = ids.indexElementsById(doc, this.idAttributes);
+    for (const { id, node } of referencedIds) {
+      this.assertIdIdentifies(id, node, elementsById);
     }
   }
 
@@ -1740,47 +1859,29 @@ export class SignedXml {
     return preserveDocument ? doc : doc.documentElement;
   }
 
-  /**
-   * Ensure an element has Id attribute. If not create it with unique value.
-   * Work with both normal and wssecurity Id flavour
-   */
-  private ensureHasId(node) {
-    let attr;
-
-    if (this.idMode === "wssecurity") {
-      attr = utils.findAttr(
-        node,
-        "Id",
-        "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd",
-      );
-    } else {
-      this.idAttributes.some((idAttribute) => {
-        attr = utils.findAttr(node, idAttribute);
-        return !!attr; // This will break the loop as soon as a truthy attr is found.
-      });
+  private ensureHasId(node: Element, elementsById: ReadonlyMap<string, Element[]>): string {
+    const attribute = ids.findIdAttribute(node, this.idAttributes);
+    if (attribute !== undefined) {
+      if (attribute.value === "") {
+        throw new Error(
+          `Cannot sign a reference to an element whose ${attribute.name} attribute is empty`,
+        );
+      }
+      signableUri(`#${attribute.value}`);
+      return attribute.value;
     }
 
-    if (attr) {
-      return attr.value;
-    }
-
-    //add the attribute
-    const id = `_${this.id++}`;
-
-    if (this.idMode === "wssecurity") {
-      node.setAttributeNS(
-        "http://www.w3.org/2000/xmlns/",
-        "xmlns:wsu",
-        "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd",
+    const [idAttributeToAdd] = this.idAttributes;
+    if (idAttributeToAdd === undefined) {
+      throw new Error(
+        "Cannot add an ID attribute to an element that has none: `idAttributes` is empty",
       );
-      node.setAttributeNS(
-        "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd",
-        "wsu:Id",
-        id,
-      );
-    } else {
-      node.setAttribute("Id", id);
     }
+    let id: string;
+    do {
+      id = `_${this.id++}`;
+    } while (elementsById.has(id));
+    ids.addIdAttribute(node, idAttributeToAdd, id);
 
     return id;
   }

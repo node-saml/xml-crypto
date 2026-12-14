@@ -118,15 +118,49 @@ The error for a value the parser cannot read is `Invalid PEM format.`, in place 
 as that file rather than base64-encoded, which is what made it a message with a body of
 base64-encoded PEM. Both forms of PEM the parser does read produce the same canonical output.
 
+### IDs and reference URIs
+
+Which attributes are IDs is now one list, [`idAttributes`](#id-attributes), that signing and
+verification share.
+
+- **`Id`, `ID` and `id` count in no namespace only.** A signature that references an element
+  through `wsu:Id`, `xml:id` or another prefixed attribute needs an entry for it;
+  `idMode: "wssecurity"` covers `wsu:Id`. A look-alike such as `foo:Id` no longer counts, so
+  [don't find the signed element by local name](#id-attributes).
+- **`idAttribute` takes an entry, and a string throws.** It replaces `Id`, `ID` and `id` instead
+  of adding to them.
+- **`idMode: "wssecurity"` applies to verification too,** where it used to be ignored. When
+  signing, an element that has an `Id` and no `wsu:Id` is referenced through that `Id`.
+- **`idMode` is a constructor option only,** and `idMode`, `idAttribute` and `idAttributes`
+  cannot be combined.
+- **`Reference` objects no longer carry the lookup.** Signing leaves `uri` as given, and
+  verification no longer sets `xpath`. Read the signed content from `getSignedReferences()`.
+- **Only `URI=""` and `URI="#id"` are [dereferenced](#id-attributes).** A missing `URI` is no
+  longer read as `URI=""`, and a fragment that contains `%` or whitespace no longer verifies.
+  Signing checks `uri` and `isEmptyUri`, and throws for an ID that would not verify.
+
+### Prefixes in signature content
+
+The `Signature` is parsed where it is inserted, so content that `getKeyInfoContent()`, `objects`
+or `attrs` supplies binds a prefix, and the default namespace, as the document does there.
+`existingPrefixes` takes precedence, and a binding that only it supplies is declared on the element
+that uses it, so content signed under inclusive canonicalization verifies.
+
+- **Signing throws for a prefix bound to no namespace** anywhere in the `Signature`, whether or
+  not a reference signs that part. It used to throw a `TypeError` when the content was signed, and
+  otherwise wrote XML that a namespace-aware parser rejects. A declaration such as `xmlns:p=""`,
+  which [Namespaces in XML 1.0](https://www.w3.org/TR/xml-names/#nsc-NoPrefixUndecl) forbids,
+  throws too, as does an empty namespace in `existingPrefixes`.
+- **Signing throws rather than add an ID whose prefix the element uses for another namespace.**
+  With `idMode: "wssecurity"` and `existingPrefixes: { wsu: "urn:other" }`, an `Object` with a
+  `wsu:` attribute used to lose its `wsu:Id` or get a second `xmlns:wsu`.
+
 ### Input that 7.0 rejects
 
 Each of these works in 6.x, prints a `DeprecationWarning`, and is rejected in 7.0.
 
 When verifying:
 
-- a `Reference` whose `URI` is neither empty nor `#` followed by an ID. It is resolved as a
-  same-document ID all the same, though only those two forms are
-  [same-document references](https://www.w3.org/TR/xmldsig-core1/#sec-ReferenceProcessingModel).
 - a `Transform` with no `Algorithm` attribute, which is skipped. The
   [schema](https://www.w3.org/TR/xmldsig-core1/#sec-Transforms) requires the attribute.
 - an `InclusiveNamespaces` element outside the `http://www.w3.org/2001/10/xml-exc-c14n#`
@@ -138,9 +172,6 @@ When signing:
 
 - a `location.reference` that selects a text node, a comment or a processing instruction, which
   `before` and `after` place the `Signature` next to.
-- `isEmptyUri: true` on a reference whose `xpath` selects anything but the document element.
-  `URI=""` identifies [the whole document](https://www.w3.org/TR/xmldsig-core1/#sec-Same-Document),
-  so the signature this produces does not verify.
 
 ### Deprecated ahead of 7.0
 
@@ -397,8 +428,9 @@ You might find it difficult to guess such transforms, but there are typical tran
 
 The `SignedXml` constructor provides an abstraction for sign and verify xml documents. The object is constructed using `new SignedXml(options?: SignedXmlOptions)` where the possible options are:
 
-- `idMode` - default `null` - if the value of `wssecurity` is passed it will create/validate id's with the ws-security namespace.
-- `idAttribute` - string - default `undefined` - the name of an additional attribute that holds an element's id; it is checked before `Id`, `ID` and `id`
+- `idAttributes` - array of `{ localName, namespace }` entries - default `Id`, `ID` and `id`, each in no namespace - the attributes that hold an element's ID, in order of preference. Only one of `idAttributes`, `idAttribute` and `idMode` can be given. See [ID attributes](#id-attributes)
+- `idAttribute` - one `{ localName, namespace }` entry - shorthand for `idAttributes: [idAttribute]`
+- `idMode` - `"wssecurity"` - shorthand for `idAttributes: WS_SECURITY_ID_ATTRIBUTES`
 - `privateKey` - string or Buffer - default `null` - the private key to use for signing
 - `publicCert` - string or Buffer - default `null` - the public certificate to use for verifying
 - `signatureAlgorithm` - string - the signature algorithm to use
@@ -415,13 +447,14 @@ A `SignedXml` object provides the following methods:
 
 To sign xml documents:
 
-- `addReference({ xpath, transforms, digestAlgorithm, id, type, isEmptyUri, inclusiveNamespacesPrefixList })` - adds a reference to a xml element where:
+- `addReference({ xpath, transforms, digestAlgorithm, uri, id, type, isEmptyUri, inclusiveNamespacesPrefixList })` - adds a reference to a xml element where:
   - `xpath` - a string containing a XPath expression referencing a xml element
   - `transforms` - an array of [transform algorithms](#canonicalization-and-transformation-algorithms), the referenced element will be transformed for each value in the array
   - `digestAlgorithm` - one of the supported [hashing algorithms](#hashing-algorithms)
   - `id` - an optional `Id` attribute to add to the reference element
   - `type` - the optional `Type` attribute to add to the reference element (represented as a URI)
-  - `isEmptyUri` - optional, default `false` - when `true`, the reference is written as `URI=""`, which [refers to the whole document](https://www.w3.org/TR/xmldsig-core1/#sec-Same-Document), and no `Id` is added to the referenced element. `xpath` must then select the document element, for example `/*`: a signature that references any other element this way doesn't verify
+  - `uri` - optional - `#` followed by the [ID](#id-attributes) of the one element `xpath` selects, written as given; nothing is added to the element. Without `uri`, each selected element is referenced by its ID, which is added where it has none
+  - `isEmptyUri` - optional, default `false` - when `true`, the reference is written as `URI=""`, which [refers to the whole document](https://www.w3.org/TR/xmldsig-core1/#sec-Same-Document), and no ID is added to the referenced element. `xpath` must then select the document element, for example `/*`; `computeSignature()` throws when it selects anything else
   - `inclusiveNamespacesPrefixList` - an optional array of namespace prefixes that exclusive canonicalization of this reference renders even where they aren't visibly used. It is written as the [`InclusiveNamespaces` `PrefixList`](https://www.w3.org/TR/xml-exc-c14n/#def-InclusiveNamespaces-PrefixList) parameter of the reference's exclusive canonicalization transform. Use `#default` to include the default namespace, including on a prefixed element
 - `computeSignature(xml, [options])` - compute the signature of the given xml where:
   - `xml` - a string containing a xml document
@@ -429,7 +462,7 @@ To sign xml documents:
     - `prefix` - adds this value as a prefix for the generated signature tags
     - `attrs` - a hash of attributes and values `attrName: value` to add to the signature root node
     - `location` - customize the location of the signature, pass an object with a `reference` key which should contain a XPath expression to a reference node, an `action` key which should contain one of the following values: `append`, `prepend`, `before`, `after`
-    - `existingPrefixes` - A hash of prefixes and namespaces `prefix: namespace` that shouldn't be in the signature because they already exist in the xml
+    - `existingPrefixes` - A hash of prefixes and namespaces `prefix: namespace` for the prefixes that the reference `xpath` expressions use, which need it even when the document declares them. Content of the signature binds a prefix as the document does where the signature is inserted, unless `existingPrefixes` binds it otherwise; that binding is then declared on the element that uses it. It binds prefixes only: a `""` key, for the default namespace, throws, and so does an empty namespace
 - `computeSignatureAsync(xml, [options])` - `computeSignature` for a signature algorithm that signs asynchronously; returns a promise for the `SignedXml` instance. See [Asynchronous signing and verification](#asynchronous-signing-and-verification)
 - `getSignedXml()` - returns the original xml document with the signature in it, **must be called only after `computeSignature`**
 - `getSignatureXml()` - returns just the signature part, **must be called only after `computeSignature`**
@@ -461,6 +494,57 @@ Create a new `SignedXml` for each signature you create or verify, including each
 
 - `computeSignature()` signs every reference the instance holds. `addReference()` adds one, so calling it for each signature on a reused instance adds one more `Reference` to every new signature. `checkSignature()` replaces them with the references of the signature it checks.
 - `getSignedReferences()` returns the references of each successful `checkSignature()` call since the last failed one, which empties it. On a reused instance, that can include content that earlier signatures cover.
+
+#### ID attributes
+
+A reference with `URI="#x"` covers the element whose ID is `x`. XML Signature leaves it to the
+vocabulary which attributes are IDs, so `idAttributes` lists them in order of preference. Signing
+and verification read the same list, so the verifier has to list the attribute the signer used.
+
+```javascript
+const sig = new SignedXml({
+  idAttributes: [
+    { localName: "ID", namespace: "unqualified" },
+    { localName: "AssertionID", namespace: { uri: "urn:example:assertions", prefix: "a" } },
+  ],
+});
+```
+
+Every entry names its `namespace`, which has no default:
+
+- `"unqualified"` matches an attribute in no namespace, which is what an unprefixed one is.
+- `{ uri, prefix }` matches one in namespace `uri`, under any prefix. When signing adds it, it uses
+  `prefix`, or without one a prefix already bound to `uri`, and throws if `prefix` is bound to
+  another namespace or no prefix is bound to `uri`.
+- `"any"` matches one in any namespace or none, as version 6 did. It also takes a look-alike such
+  as `foo:Id` for an ID, so the verifier can resolve a reference through an attribute that the
+  code reading the document does not treat as one. Use it only where the vocabulary is unknown.
+
+The other two ignore a look-alike in another namespace: it neither resolves a reference nor counts
+as a second element with the ID. Code that finds the signed element by local name, as with
+`//*[@*[local-name()='Id']='x']`, can therefore pick up a look-alike added after signing. Use the
+XML that `getSignedReferences()` returns, or look the element up by the same attribute in the same
+namespace.
+
+- **Signing** references an element through the first listed attribute it has, and gives one
+  with none the first entry, with a generated value. It throws for an ID that verification would
+  not resolve to that element, such as one that another element shares.
+- **Verification** resolves `#x` to the one element that has exactly `x` in a listed attribute.
+  It fails when there is none, and throws when there are several.
+- **`[]`** leaves no attribute an ID, so only `URI=""` can be signed or verified.
+- **`xml:id`** is not in the default list. Add
+  `{ localName: "id", namespace: { uri: "http://www.w3.org/XML/1998/namespace" } }`; the value
+  gets no [`xml:id` processing](https://www.w3.org/TR/xml-id/).
+- **WS-Security:** `WS_SECURITY_ID_ATTRIBUTES`, or `idMode: "wssecurity"`, lists `wsu:Id`, the
+  one added, and then the unqualified `Id`. Extend it to recognize more:
+  `[...WS_SECURITY_ID_ATTRIBUTES, { localName: "ID", namespace: "unqualified" }]`.
+
+Only `URI=""` and `URI="#x"` are dereferenced; any other `URI`, a missing one, and a scheme-based
+XPointer such as `#xpointer(id('x'))` do not verify. Neither does a fragment that contains `%` or
+whitespace, and signing refuses one: another verifier may
+[percent-decode it](https://www.w3.org/TR/xptr-framework/#escapingModel) or
+[collapse its whitespace](https://www.w3.org/TR/xmlschema-2/#rf-whiteSpace) and read another ID, so
+write `#café`, not `#caf%C3%A9`.
 
 ## Customizing Algorithms
 
