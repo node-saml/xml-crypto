@@ -405,6 +405,8 @@ The `SignedXml` constructor provides an abstraction for sign and verify xml docu
 - `canonicalizationAlgorithm` - string - default `undefined` - the canonicalization algorithm to use
 - `inclusiveNamespacesPrefixList` - string - default `null` - a list of namespace prefixes to include during canonicalization
 - `implicitTransforms` - string[] - default `[]` - a list of implicit transforms to use during verification
+- `maxTransforms` - number - default `null` - the most transforms a `Reference` may have when verifying, counting `implicitTransforms` and the canonicalization added after a trailing enveloped-signature; `null` for no limit
+- `maxReferences` - number - default `null` - the most `Reference` elements a `SignedInfo` may have when verifying; `null` for no limit
 - `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node
 - `getKeyInfoContent` - function - default `SignedXml.getKeyInfoContent` - a function that returns the content of the KeyInfo node
 - `getCertFromKeyInfo` - function - default `noop` - a function that returns the certificate from the `<KeyInfo />` node

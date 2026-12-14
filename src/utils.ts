@@ -4,6 +4,12 @@ import type { NamespacePrefix, PemLabel } from "./types";
 import * as isDomNode from "@xmldom/is-dom-node";
 import { deprecate } from "util";
 
+export function assertValidLimit(name: string, value: number | null | undefined): void {
+  if (value != null && !(Number.isInteger(value) && value >= 0)) {
+    throw new Error(`'${name}' must be a non-negative integer, got ${value}`);
+  }
+}
+
 export function isArrayHasLength(array: unknown): array is unknown[] {
   return Array.isArray(array) && array.length > 0;
 }
