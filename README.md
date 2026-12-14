@@ -408,7 +408,7 @@ The `SignedXml` constructor provides an abstraction for sign and verify xml docu
 - `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node
 - `getKeyInfoContent` - function - default `SignedXml.getKeyInfoContent` - a function that returns the content of the KeyInfo node
 - `getCertFromKeyInfo` - function - default `noop` - a function that returns the certificate from the `<KeyInfo />` node
-- `allowedSignatureAlgorithms` - object - default the RSA [signature algorithms](#signature-algorithms) - the signature algorithms to accept, keyed by URI. Throws if it allows HMAC alongside another algorithm
+- `allowedSignatureAlgorithms` - object - default the RSA [signature algorithms](#signature-algorithms) - the signature algorithms to accept, keyed by URI. Throws if it allows HMAC alongside another algorithm, or holds more than one algorithm and one of them has no `getKeyType()`
 - `allowedHashAlgorithms` - object - default all [hashing algorithms](#hashing-algorithms) - the digest algorithms to accept, keyed by URI
 - `allowedCanonicalizationAlgorithms` - object - default all [canonicalization and transformation algorithms](#canonicalization-and-transformation-algorithms) - the algorithms to accept for canonicalizing `SignedInfo`, keyed by URI
 - `allowedTransformAlgorithms` - object - default `allowedCanonicalizationAlgorithms` plus enveloped-signature - the algorithms to accept as a reference's transforms, keyed by URI
@@ -515,6 +515,7 @@ class MySignatureAlgorithm {
   }
 
   // Shared secret ("symmetric") or key pair ("asymmetric"); lets SignedXml refuse a mix of both.
+  // Required when allowedSignatureAlgorithms holds this algorithm alongside others.
   getKeyType() {
     return "asymmetric";
   }

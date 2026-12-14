@@ -45,11 +45,28 @@ function findSignatureElements(node: Node): Element[] {
   return signatures.filter(isDomNode.isElementNode);
 }
 
+// Only a map's own entries count, so that a document cannot name an inherited member such as
+// "constructor", and assertNoMixedKeyTypes() sees every algorithm a lookup can return.
+function findOwn<T>(map: Record<string, T>, name: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(map, name) ? map[name] : undefined;
+}
+
 // Verifying an HMAC against public key material is forgeable by anyone who has that material.
 function assertNoMixedKeyTypes(signatureAlgorithms: SignatureAlgorithmMap): void {
-  const keyTypes = Object.values(signatureAlgorithms).map((Algorithm) =>
-    new Algorithm().getKeyType?.(),
-  );
+  const names = Object.getOwnPropertyNames(signatureAlgorithms);
+  if (names.length < 2) {
+    return;
+  }
+  const keyTypes = names.map((name) => {
+    const keyType = new signatureAlgorithms[name]().getKeyType?.();
+    if (keyType === undefined) {
+      throw new Error(
+        "allowedSignatureAlgorithms holds more than one algorithm, so each must implement " +
+          `getKeyType() to show it does not mix HMAC with other algorithms; '${name}' does not.`,
+      );
+    }
+    return keyType;
+  });
   if (keyTypes.includes(KeyType.SYMMETRIC) && keyTypes.some((type) => type !== KeyType.SYMMETRIC)) {
     throw new Error(
       "allowedSignatureAlgorithms must not enable symmetric (HMAC) signature algorithms " +
@@ -745,7 +762,7 @@ export class SignedXml {
     if (name == null) {
       throw new Error("signatureAlgorithm is required");
     }
-    const algo = this.SignatureAlgorithms[name];
+    const algo = findOwn(this.SignatureAlgorithms, name);
     if (algo) {
       return new algo();
     } else {
@@ -755,7 +772,7 @@ export class SignedXml {
 
   private findCanonicalizationAlgorithm(name: CanonicalizationOrTransformAlgorithmType) {
     if (name != null) {
-      const algo = this.CanonicalizationAlgorithms[name];
+      const algo = findOwn(this.CanonicalizationAlgorithms, name);
       if (algo) {
         return new algo();
       }
@@ -768,7 +785,7 @@ export class SignedXml {
     if (this.TransformAlgorithms == null) {
       return this.findCanonicalizationAlgorithm(name);
     }
-    const algo = this.TransformAlgorithms[name];
+    const algo = findOwn(this.TransformAlgorithms, name);
     if (algo) {
       return new algo();
     }
@@ -776,7 +793,7 @@ export class SignedXml {
   }
 
   private findHashAlgorithm(name: HashAlgorithmType) {
-    const algo = this.HashAlgorithms[name];
+    const algo = findOwn(this.HashAlgorithms, name);
     if (algo) {
       return new algo();
     } else {
@@ -953,19 +970,24 @@ export class SignedXml {
 
     // Inclusive canonicalization would need the entire document, so exclusive canonicalization
     // stands in for it. The document did not choose that, so no allow-list applies to it.
-    const signedInfoCanonicalization =
-      !this.canonicalizationAlgorithm ||
-      this.canonicalizationAlgorithm === "http://www.w3.org/TR/2001/REC-xml-c14n-20010315" ||
-      this.canonicalizationAlgorithm ===
-        "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments"
-        ? new execC14n.ExclusiveCanonicalization()
-        : this.findCanonicalizationAlgorithm(this.canonicalizationAlgorithm);
+    const canonicalizationAlgorithm = this.canonicalizationAlgorithm;
+    const exclusiveStandsIn =
+      !canonicalizationAlgorithm ||
+      canonicalizationAlgorithm === "http://www.w3.org/TR/2001/REC-xml-c14n-20010315" ||
+      canonicalizationAlgorithm === "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments";
+    const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
     const temporaryCanonSignedInfo = this.canonicalize(
-      [signedInfoCanonicalization.getAlgorithmName()],
+      [exclusiveStandsIn ? exclusiveC14n : canonicalizationAlgorithm],
       signedInfoNodes[0],
       {},
-      { discardComments: false, findAlgorithm: () => signedInfoCanonicalization },
+      {
+        discardComments: false,
+        findAlgorithm: (name) =>
+          exclusiveStandsIn && name === exclusiveC14n
+            ? new execC14n.ExclusiveCanonicalization()
+            : this.findCanonicalizationAlgorithm(name),
+      },
     );
     const temporaryCanonSignedInfoXml = new xmldom.DOMParser().parseFromString(
       temporaryCanonSignedInfo,

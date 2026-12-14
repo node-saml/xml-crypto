@@ -238,7 +238,9 @@ export interface SignatureAlgorithm {
   /**
    * Whether this algorithm is keyed with a shared secret ({@link KeyType.SYMMETRIC}) or a
    * public/private key pair ({@link KeyType.ASYMMETRIC}). `SignedXml` refuses
-   * `allowedSignatureAlgorithms` that enable a symmetric algorithm alongside others.
+   * `allowedSignatureAlgorithms` that enable a symmetric algorithm alongside others, and
+   * requires this method of every algorithm in `allowedSignatureAlgorithms` that holds more
+   * than one.
    */
   getKeyType?(): KeyType;
 }
@@ -272,7 +274,8 @@ export interface SignedXmlOptions {
   objects?: Array<{ content: string; attributes?: ObjectAttributes }>;
   /**
    * The signature algorithms to accept, keyed by URI. Throws if it enables a symmetric
-   * algorithm (HMAC) alongside others.
+   * algorithm (HMAC) alongside others, or holds more than one algorithm and one of them does
+   * not implement {@link SignatureAlgorithm.getKeyType}.
    * @default {@link SignedXml.getDefaultAsymmetricSignatureAlgorithms}
    */
   allowedSignatureAlgorithms?: SignatureAlgorithmMap;

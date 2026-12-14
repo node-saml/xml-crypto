@@ -198,4 +198,89 @@ describe("SignedXml algorithm allow-lists", function () {
         }),
     ).to.throw("must not enable symmetric (HMAC) signature algorithms alongside others");
   });
+
+  it("refuses allowedSignatureAlgorithms with several algorithms when one has no getKeyType()", function () {
+    class UndeclaredKeyType {
+      getSignature = () => "";
+      verifySignature = () => false;
+      getAlgorithmName = () => "urn:example:undeclared";
+    }
+
+    expect(
+      () =>
+        new SignedXml({
+          allowedSignatureAlgorithms: {
+            ...SignedXml.getDefaultAsymmetricSignatureAlgorithms(),
+            "urn:example:undeclared": UndeclaredKeyType,
+          },
+        }),
+    ).to.throw("getKeyType()");
+    expect(
+      () =>
+        new SignedXml({
+          allowedSignatureAlgorithms: { "urn:example:undeclared": UndeclaredKeyType },
+        }),
+    ).to.not.throw();
+  });
+
+  it("refuses a signature algorithm that allowedSignatureAlgorithms only inherits", function () {
+    const hmacSha1 = "http://www.w3.org/2000/09/xmldsig#hmac-sha1";
+    const forger = new SignedXml({
+      privateKey: fs.readFileSync("./test/static/client_public.pem"),
+      canonicalizationAlgorithm: exclusiveC14n,
+      signatureAlgorithm: hmacSha1,
+    });
+    forger.enableHMAC();
+    forger.addReference({
+      xpath: "//*[local-name(.)='item']",
+      transforms: [exclusiveC14n],
+      digestAlgorithm: sha256,
+    });
+    forger.computeSignature("<root><item>forged</item></root>");
+    const allowedSignatureAlgorithms = Object.assign(
+      Object.create(SignedXml.getDefaultSymmetricSignatureAlgorithms()),
+      SignedXml.getDefaultAsymmetricSignatureAlgorithms(),
+    );
+
+    expect(() => verify(forger.getSignedXml(), { allowedSignatureAlgorithms })).to.throw(
+      `signature algorithm '${hmacSha1}' is not supported`,
+    );
+  });
+
+  it("refuses a document that names an Object.prototype member as its algorithm", function () {
+    const named = signedXml.replace(
+      /<SignatureMethod Algorithm="[^"]*"/,
+      '<SignatureMethod Algorithm="constructor"',
+    );
+
+    expect(() => verify(named)).to.throw("signature algorithm 'constructor' is not supported");
+  });
+
+  it("converts a SignedInfo canonicalization's Node output with C14N, not with itself", function () {
+    const markingC14n = "urn:example:marking-c14n";
+    class MarkingCanonicalization {
+      process(node: Element): Element {
+        if (node.hasAttribute("marked")) {
+          throw new Error("applied to its own output");
+        }
+        const marked = node.cloneNode(true) as Element;
+        marked.setAttribute("marked", "");
+        return marked;
+      }
+
+      getAlgorithmName() {
+        return markingC14n;
+      }
+    }
+    const options = {
+      canonicalizationAlgorithm: markingC14n,
+      allowedCanonicalizationAlgorithms: {
+        ...SignedXml.getDefaultCanonicalizationAlgorithms(),
+        [markingC14n]: MarkingCanonicalization,
+      },
+    };
+    const signedWithMarking = sign("<root><item>trusted</item></root>", [exclusiveC14n], options);
+
+    expect(verify(signedWithMarking, options).valid).to.be.true;
+  });
 });
