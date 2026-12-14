@@ -77,24 +77,6 @@ export interface ObjectAttributes {
   [key: string]: string | undefined;
 }
 
-/**
- * Options for the SignedXml constructor.
- */
-export interface SignedXmlOptions {
-  idMode?: "wssecurity";
-  idAttribute?: string;
-  privateKey?: crypto.KeyLike;
-  publicCert?: crypto.KeyLike;
-  signatureAlgorithm?: SignatureAlgorithmType;
-  canonicalizationAlgorithm?: CanonicalizationAlgorithmType;
-  inclusiveNamespacesPrefixList?: string | string[];
-  implicitTransforms?: ReadonlyArray<CanonicalizationOrTransformAlgorithmType>;
-  keyInfoAttributes?: Record<string, string>;
-  getKeyInfoContent?(args?: GetKeyInfoContentArgs): string | null;
-  getCertFromKeyInfo?(keyInfo?: Node | null): string | null;
-  objects?: Array<{ content: string; attributes?: ObjectAttributes }>;
-}
-
 export interface NamespacePrefix {
   prefix: string;
   namespaceURI: string;
@@ -195,6 +177,20 @@ export interface HashAlgorithm {
   getHash(xml: string): string;
 }
 
+/**
+ * The kind of key a {@link SignatureAlgorithm} consumes.
+ *
+ * - `SYMMETRIC`: a MAC such as HMAC. The same shared secret both produces and verifies
+ *   the signature, so it must never be verified against public key material.
+ * - `ASYMMETRIC`: a public-key signature such as RSA. A private key signs and the
+ *   matching public key or certificate verifies.
+ */
+export const KeyType = {
+  SYMMETRIC: "symmetric",
+  ASYMMETRIC: "asymmetric",
+} as const;
+export type KeyType = (typeof KeyType)[keyof typeof KeyType];
+
 /** Extend this to create a new SignatureAlgorithm */
 export interface SignatureAlgorithm {
   /**
@@ -238,6 +234,64 @@ export interface SignatureAlgorithm {
   ): Promise<boolean>;
 
   getAlgorithmName(): SignatureAlgorithmType;
+
+  /**
+   * Whether this algorithm is keyed with a shared secret ({@link KeyType.SYMMETRIC}) or a
+   * public/private key pair ({@link KeyType.ASYMMETRIC}). `SignedXml` refuses
+   * `allowedSignatureAlgorithms` that enable a symmetric algorithm alongside others.
+   */
+  getKeyType?(): KeyType;
+}
+
+export type SignatureAlgorithmMap = Record<SignatureAlgorithmType, new () => SignatureAlgorithm>;
+export type HashAlgorithmMap = Record<HashAlgorithmType, new () => HashAlgorithm>;
+export type CanonicalizationAlgorithmMap = Record<
+  CanonicalizationAlgorithmType,
+  new () => CanonicalizationOrTransformationAlgorithm
+>;
+export type TransformAlgorithmMap = Record<
+  CanonicalizationOrTransformAlgorithmType,
+  new () => CanonicalizationOrTransformationAlgorithm
+>;
+
+/**
+ * Options for the SignedXml constructor.
+ */
+export interface SignedXmlOptions {
+  idMode?: "wssecurity";
+  idAttribute?: string;
+  privateKey?: crypto.KeyLike;
+  publicCert?: crypto.KeyLike;
+  signatureAlgorithm?: SignatureAlgorithmType;
+  canonicalizationAlgorithm?: CanonicalizationAlgorithmType;
+  inclusiveNamespacesPrefixList?: string | string[];
+  implicitTransforms?: ReadonlyArray<CanonicalizationOrTransformAlgorithmType>;
+  keyInfoAttributes?: Record<string, string>;
+  getKeyInfoContent?(args?: GetKeyInfoContentArgs): string | null;
+  getCertFromKeyInfo?(keyInfo?: Node | null): string | null;
+  objects?: Array<{ content: string; attributes?: ObjectAttributes }>;
+  /**
+   * The signature algorithms to accept, keyed by URI. Throws if it enables a symmetric
+   * algorithm (HMAC) alongside others.
+   * @default {@link SignedXml.getDefaultAsymmetricSignatureAlgorithms}
+   */
+  allowedSignatureAlgorithms?: SignatureAlgorithmMap;
+  /**
+   * The digest algorithms to accept, keyed by URI.
+   * @default {@link SignedXml.getDefaultHashAlgorithms}
+   */
+  allowedHashAlgorithms?: HashAlgorithmMap;
+  /**
+   * The algorithms to accept for canonicalizing `SignedInfo`, keyed by URI.
+   * @default {@link SignedXml.getDefaultTransformAlgorithms}
+   */
+  allowedCanonicalizationAlgorithms?: CanonicalizationAlgorithmMap;
+  /**
+   * The algorithms to accept as a Reference's transforms, keyed by URI.
+   * @default `allowedCanonicalizationAlgorithms` and enveloped-signature, or, when neither
+   *   option is given, {@link SignedXml.getDefaultTransformAlgorithms}
+   */
+  allowedTransformAlgorithms?: TransformAlgorithmMap;
 }
 
 /** Implement this to create a new TransformAlgorithm */

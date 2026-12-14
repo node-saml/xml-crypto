@@ -408,6 +408,10 @@ The `SignedXml` constructor provides an abstraction for sign and verify xml docu
 - `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node
 - `getKeyInfoContent` - function - default `SignedXml.getKeyInfoContent` - a function that returns the content of the KeyInfo node
 - `getCertFromKeyInfo` - function - default `noop` - a function that returns the certificate from the `<KeyInfo />` node
+- `allowedSignatureAlgorithms` - object - default the RSA [signature algorithms](#signature-algorithms) - the signature algorithms to accept, keyed by URI. Throws if it allows HMAC alongside another algorithm
+- `allowedHashAlgorithms` - object - default all [hashing algorithms](#hashing-algorithms) - the digest algorithms to accept, keyed by URI
+- `allowedCanonicalizationAlgorithms` - object - default all [canonicalization and transformation algorithms](#canonicalization-and-transformation-algorithms) - the algorithms to accept for canonicalizing `SignedInfo`, keyed by URI
+- `allowedTransformAlgorithms` - object - default `allowedCanonicalizationAlgorithms` plus enveloped-signature - the algorithms to accept as a reference's transforms, keyed by URI
 
 #### API
 
@@ -509,6 +513,11 @@ class MySignatureAlgorithm {
   getAlgorithmName() {
     return "http://mySigningAlgorithm";
   }
+
+  // Shared secret ("symmetric") or key pair ("asymmetric"); lets SignedXml refuse a mix of both.
+  getKeyType() {
+    return "asymmetric";
+  }
 }
 ```
 
@@ -578,6 +587,39 @@ signXml(xml, "//*[local-name(.)='book']", "client.pem", "result.xml");
 ```
 
 You can always look at the actual code as a sample.
+
+### Restricting algorithms
+
+The `allowed*Algorithms` options replace the algorithms an instance accepts, both for signing and
+for verifying. Anything they leave out is refused, including when a document under verification
+names it. `SignedXml.getDefaultCanonicalizationAlgorithms()`, `getDefaultTransformAlgorithms()`,
+`getDefaultHashAlgorithms()` and `getDefaultAsymmetricSignatureAlgorithms()` return a new copy of
+the defaults to start from. To refuse SHA-1:
+
+```javascript
+const { SignedXml } = require("xml-crypto");
+const fs = require("fs");
+
+const signatureAlgorithms = SignedXml.getDefaultAsymmetricSignatureAlgorithms();
+delete signatureAlgorithms["http://www.w3.org/2000/09/xmldsig#rsa-sha1"];
+const hashAlgorithms = SignedXml.getDefaultHashAlgorithms();
+delete hashAlgorithms["http://www.w3.org/2000/09/xmldsig#sha1"];
+
+const sig = new SignedXml({
+  publicCert: fs.readFileSync("client_public.pem"),
+  allowedSignatureAlgorithms: signatureAlgorithms,
+  allowedHashAlgorithms: hashAlgorithms,
+});
+```
+
+`allowedCanonicalizationAlgorithms` governs `SignedInfo`, and `allowedTransformAlgorithms` the
+transforms of each reference. Given only the first, references may use those algorithms plus
+enveloped-signature. Given neither, both are looked up in `CanonicalizationAlgorithms`, as before.
+
+A reference with no transforms, or with enveloped-signature last, ends in a node-set, which
+[XMLDSig converts to octets](https://www.w3.org/TR/xmldsig-core1/#sec-ReferenceProcessingModel)
+with inclusive canonicalization (`http://www.w3.org/TR/2001/REC-xml-c14n-20010315`). Leaving that
+algorithm out of the transforms refuses such references, when signing and when verifying.
 
 ## Asynchronous signing and verification
 
