@@ -210,6 +210,10 @@ This will enable HMAC and disable digital signature algorithms. Due to key
 confusion issues, it is risky to have both HMAC-based and public key digital
 signature algorithms enabled at same time.
 
+Each of these URIs is also exported as a constant in `XMLDSIG_URIS`, for example
+`XMLDSIG_URIS.SIGNATURE_ALGORITHMS.RSA_SHA256`, and each algorithm as a class, for example
+`RsaSha256`, `Sha256`, `ExclusiveCanonicalization` or `EnvelopedSignature`.
+
 [You are able to extend xml-crypto with custom algorithms.](#customizing-algorithms)
 
 ## Signing Xml documents

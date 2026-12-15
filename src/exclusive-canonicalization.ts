@@ -1,4 +1,5 @@
 import type {
+  CanonicalizationAlgorithmType,
   CanonicalizationOrTransformationAlgorithm,
   CanonicalizationOrTransformationAlgorithmProcessOptions,
   NamespacePrefix,
@@ -6,6 +7,7 @@ import type {
 import * as utils from "./utils";
 import * as isDomNode from "@xmldom/is-dom-node";
 import { deprecate } from "util";
+import { XMLDSIG_URIS } from "./xmldsig-uris";
 
 const warnInclusiveNamespacesNamespace = deprecate(
   () => {},
@@ -375,8 +377,8 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
     );
   }
 
-  getAlgorithmName() {
-    return "http://www.w3.org/2001/10/xml-exc-c14n#";
+  getAlgorithmName(): CanonicalizationAlgorithmType {
+    return XMLDSIG_URIS.CANONICALIZATION_ALGORITHMS.EXCLUSIVE_C14N;
   }
 }
 
@@ -386,7 +388,7 @@ export class ExclusiveCanonicalizationWithComments extends ExclusiveCanonicaliza
     this.includeComments = true;
   }
 
-  getAlgorithmName() {
-    return "http://www.w3.org/2001/10/xml-exc-c14n#WithComments";
+  getAlgorithmName(): CanonicalizationAlgorithmType {
+    return XMLDSIG_URIS.CANONICALIZATION_ALGORITHMS.EXCLUSIVE_C14N_WITH_COMMENTS;
   }
 }
