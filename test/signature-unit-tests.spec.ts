@@ -1213,6 +1213,23 @@ describe("Signature unit tests", function () {
         ).to.deep.equal(parameters);
       });
     }
+
+    // Only closes a pre-existing coverage gap: the PrefixList fallback for a reference from
+    // addReference(), which only the deprecated validateElementAgainstReferences() reaches.
+    it("validates an element against an added reference with its PrefixList", function () {
+      const sig = new SignedXml();
+      sig.addReference({
+        xpath: "/root/x",
+        transforms: [exclusiveC14n],
+        digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+        digestValue: "FXAR7kvJr3jy8wdg35JGb67RfHIT4RNgukx7J0z1S4s=",
+        inclusiveNamespacesPrefixList: ["a"],
+      });
+      const doc = new xmldom.DOMParser().parseFromString('<root xmlns:a="urn:a"><x /></root>');
+
+      /* eslint-disable-next-line deprecation/deprecation */
+      expect(() => sig.validateElementAgainstReferences("/root/x", doc)).to.not.throw();
+    });
   });
 
   it("does not create InclusiveNamespaces element when inclusiveNamespacesPrefixList is not set on Reference", function () {
