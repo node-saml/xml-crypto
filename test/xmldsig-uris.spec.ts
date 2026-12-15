@@ -45,6 +45,40 @@ describe("XMLDSIG_URIS", function () {
     }
   });
 
+  it("lets a subclass of a hash or signature algorithm report another URI", function () {
+    const uri = "urn:example:custom";
+    const subclasses = [
+      class extends Sha1 {
+        getAlgorithmName = () => uri;
+      },
+      class extends Sha256 {
+        getAlgorithmName = () => uri;
+      },
+      class extends Sha512 {
+        getAlgorithmName = () => uri;
+      },
+      class extends RsaSha1 {
+        getAlgorithmName = () => uri;
+      },
+      class extends RsaSha256 {
+        getAlgorithmName = () => uri;
+      },
+      class extends RsaSha256Mgf1 {
+        getAlgorithmName = () => uri;
+      },
+      class extends RsaSha512 {
+        getAlgorithmName = () => uri;
+      },
+      class extends HmacSha1 {
+        getAlgorithmName = () => uri;
+      },
+    ];
+
+    for (const Subclass of subclasses) {
+      expect(new Subclass().getAlgorithmName()).to.equal(uri);
+    }
+  });
+
   it("lists every canonicalization algorithm as a transform algorithm too", function () {
     expect(TRANSFORM_ALGORITHMS).to.include(CANONICALIZATION_ALGORITHMS);
   });

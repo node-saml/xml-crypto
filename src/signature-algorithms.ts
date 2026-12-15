@@ -1,5 +1,9 @@
 import * as crypto from "crypto";
-import { type SignatureAlgorithm, createOptionalCallbackFunction } from "./types";
+import {
+  type SignatureAlgorithm,
+  type SignatureAlgorithmType,
+  createOptionalCallbackFunction,
+} from "./types";
 import { XMLDSIG_URIS } from "./xmldsig-uris";
 
 export class RsaSha1 implements SignatureAlgorithm {
@@ -23,7 +27,7 @@ export class RsaSha1 implements SignatureAlgorithm {
     },
   );
 
-  getAlgorithmName = () => {
+  getAlgorithmName = (): SignatureAlgorithmType => {
     return XMLDSIG_URIS.SIGNATURE_ALGORITHMS.RSA_SHA1;
   };
 }
@@ -49,7 +53,7 @@ export class RsaSha256 implements SignatureAlgorithm {
     },
   );
 
-  getAlgorithmName = () => {
+  getAlgorithmName = (): SignatureAlgorithmType => {
     return XMLDSIG_URIS.SIGNATURE_ALGORITHMS.RSA_SHA256;
   };
 }
@@ -96,7 +100,7 @@ export class RsaSha256Mgf1 implements SignatureAlgorithm {
     },
   );
 
-  getAlgorithmName = () => {
+  getAlgorithmName = (): SignatureAlgorithmType => {
     return XMLDSIG_URIS.SIGNATURE_ALGORITHMS.RSA_SHA256_MGF1;
   };
 }
@@ -122,7 +126,7 @@ export class RsaSha512 implements SignatureAlgorithm {
     },
   );
 
-  getAlgorithmName = () => {
+  getAlgorithmName = (): SignatureAlgorithmType => {
     return XMLDSIG_URIS.SIGNATURE_ALGORITHMS.RSA_SHA512;
   };
 }
@@ -158,7 +162,7 @@ export class HmacSha1 implements SignatureAlgorithm {
     },
   );
 
-  getAlgorithmName = () => {
+  getAlgorithmName = (): SignatureAlgorithmType => {
     return XMLDSIG_URIS.SIGNATURE_ALGORITHMS.HMAC_SHA1;
   };
 }

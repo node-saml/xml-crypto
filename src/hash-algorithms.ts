@@ -1,5 +1,5 @@
 import * as crypto from "crypto";
-import type { HashAlgorithm } from "./types";
+import type { HashAlgorithm, HashAlgorithmType } from "./types";
 import { XMLDSIG_URIS } from "./xmldsig-uris";
 
 export class Sha1 implements HashAlgorithm {
@@ -10,7 +10,7 @@ export class Sha1 implements HashAlgorithm {
     return res;
   };
 
-  getAlgorithmName = function () {
+  getAlgorithmName = function (): HashAlgorithmType {
     return XMLDSIG_URIS.HASH_ALGORITHMS.SHA1;
   };
 }
@@ -23,7 +23,7 @@ export class Sha256 implements HashAlgorithm {
     return res;
   };
 
-  getAlgorithmName = function () {
+  getAlgorithmName = function (): HashAlgorithmType {
     return XMLDSIG_URIS.HASH_ALGORITHMS.SHA256;
   };
 }
@@ -36,7 +36,7 @@ export class Sha512 implements HashAlgorithm {
     return res;
   };
 
-  getAlgorithmName = function () {
+  getAlgorithmName = function (): HashAlgorithmType {
     return XMLDSIG_URIS.HASH_ALGORITHMS.SHA512;
   };
 }
