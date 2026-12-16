@@ -1382,43 +1382,59 @@ describe("Signature unit tests", function () {
     expect(inclusiveNamespaces, "InclusiveNamespaces element should not exist").to.be.undefined;
   });
 
-  it("creates InclusiveNamespaces element inside CanonicalizationMethod when inclusiveNamespacesPrefixList is set on SignedXml options", function () {
-    const xml = "<root><x /></root>";
-    const sig = new SignedXml({ inclusiveNamespacesPrefixList: "prefix1 prefix2" });
-    sig.privateKey = fs.readFileSync("./test/static/client.pem");
+  describe("InclusiveNamespaces on SignedInfo", function () {
+    const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
+    const exclusiveC14nWithComments = "http://www.w3.org/2001/10/xml-exc-c14n#WithComments";
+    const c14n = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+    // PrefixList belongs to exclusive canonicalization, in its namespace for both identifiers:
+    // https://www.w3.org/TR/xml-exc-c14n/#sec-Use
+    const prefixList = `{${exclusiveC14n}}InclusiveNamespaces PrefixList="prefix1 prefix2"`;
 
-    sig.addReference({
-      xpath: "//*[local-name(.)='root']",
-      transforms: ["http://www.w3.org/2000/09/xmldsig#enveloped-signature"],
-      digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-    });
+    const cases: { description: string; algorithm: string; parameters: string[] }[] = [
+      {
+        description: "exclusive canonicalization",
+        algorithm: exclusiveC14n,
+        parameters: [prefixList],
+      },
+      {
+        description: "exclusive canonicalization with comments",
+        algorithm: exclusiveC14nWithComments,
+        parameters: [prefixList],
+      },
+      { description: "inclusive canonicalization", algorithm: c14n, parameters: [] },
+    ];
 
-    sig.canonicalizationAlgorithm = "http://www.w3.org/2001/10/xml-exc-c14n#";
-    sig.signatureAlgorithm = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
-    sig.computeSignature(xml);
-    const signedXml = sig.getSignedXml();
+    for (const { description, algorithm, parameters } of cases) {
+      it(`writes the PrefixList only as a parameter of exclusive canonicalization, for ${description}`, function () {
+        const sig = new SignedXml({
+          privateKey: fs.readFileSync("./test/static/client.pem"),
+          canonicalizationAlgorithm: algorithm,
+          signatureAlgorithm: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+          inclusiveNamespacesPrefixList: "prefix1 prefix2",
+        });
+        sig.addReference({
+          xpath: "/*",
+          isEmptyUri: true,
+          transforms: ["http://www.w3.org/2000/09/xmldsig#enveloped-signature", exclusiveC14n],
+          digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+        });
+        sig.computeSignature("<root><x /></root>");
 
-    const doc = new xmldom.DOMParser().parseFromString(signedXml);
-    const inclusiveNamespaces = xpath.select(
-      "//*[local-name(.)='CanonicalizationMethod']/*[local-name(.)='InclusiveNamespaces']",
-      doc.documentElement,
-    );
-
-    isDomNode.assertIsArrayOfNodes(inclusiveNamespaces);
-
-    expect(
-      inclusiveNamespaces.length,
-      "InclusiveNamespaces element should exist inside CanonicalizationMethod",
-    ).to.equal(1);
-
-    const firstNamespace = inclusiveNamespaces[0];
-    isDomNode.assertIsElementNode(firstNamespace);
-
-    const prefixListAttribute = firstNamespace.getAttribute("PrefixList");
-    expect(
-      prefixListAttribute,
-      "InclusiveNamespaces element inside CanonicalizationMethod should have the correct PrefixList attribute value",
-    ).to.equal("prefix1 prefix2");
+        const canonicalizationMethod = xpath.select1(
+          "//*[local-name(.)='SignedInfo']/*[local-name(.)='CanonicalizationMethod']",
+          new xmldom.DOMParser().parseFromString(sig.getSignatureXml()),
+        );
+        isDomNode.assertIsElementNode(canonicalizationMethod);
+        expect([
+          canonicalizationMethod.getAttribute("Algorithm"),
+          Array.from<Node>(canonicalizationMethod.childNodes).map((child) =>
+            isDomNode.isElementNode(child)
+              ? `{${child.namespaceURI}}${child.localName} PrefixList="${child.getAttribute("PrefixList")}"`
+              : child.toString(),
+          ),
+        ]).to.deep.equal([algorithm, parameters]);
+      });
+    }
   });
 
   it("does not create InclusiveNamespaces element inside CanonicalizationMethod when inclusiveNamespacesPrefixList is not set on SignedXml options", function () {

@@ -1801,11 +1801,14 @@ export class SignedXml {
 
     let res = `<${currentPrefix}SignedInfo>`;
     res += `<${currentPrefix}CanonicalizationMethod Algorithm="${transform.getAlgorithmName()}"`;
-    if (utils.isArrayHasLength(this.inclusiveNamespacesPrefixList)) {
+    if (
+      utils.isArrayHasLength(this.inclusiveNamespacesPrefixList) &&
+      isExclusiveC14n(transform.getAlgorithmName())
+    ) {
       res += ">";
       res += `<InclusiveNamespaces PrefixList="${this.inclusiveNamespacesPrefixList.join(
         " ",
-      )}" xmlns="${transform.getAlgorithmName()}"/>`;
+      )}" xmlns="${exclusiveC14nNamespace}"/>`;
       res += `</${currentPrefix}CanonicalizationMethod>`;
     } else {
       res += " />";

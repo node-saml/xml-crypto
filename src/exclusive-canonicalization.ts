@@ -9,7 +9,7 @@ import { deprecate } from "util";
 
 const warnInclusiveNamespacesNamespace = deprecate(
   () => {},
-  "Reading an `InclusiveNamespaces` element that is not in the `http://www.w3.org/2001/10/xml-exc-c14n#` namespace is deprecated, and a signature that has one will not verify in version 7.0. xml-crypto 6.3.2 and earlier wrote one when signing with `xml-exc-c14n#WithComments` and a prefix list, so sign those documents again.",
+  "Reading an `InclusiveNamespaces` element that is not in the `http://www.w3.org/2001/10/xml-exc-c14n#` namespace is deprecated, and a signature that has one will not verify in version 7.0. xml-crypto 6.3.2 and earlier wrote one in a `Reference` signed with `xml-exc-c14n#WithComments` and a prefix list, and 6.4.0 and earlier in `SignedInfo` canonicalized with anything but `xml-exc-c14n#` and a prefix list, so sign those documents again.",
   "XML_CRYPTO_INCLUSIVE_NAMESPACES_NAMESPACE",
 );
 
