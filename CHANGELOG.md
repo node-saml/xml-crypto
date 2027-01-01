@@ -1,6 +1,14 @@
 # Changelog
 
-## 6.4.1 (2027-01-01)
+## 6.4.2 (2027-01-01)
+
+### 🐛 Bug Fixes
+
+- [**bug**] [**security**] Refuse a reference URI with a quote in `validateElementAgainstReferences()` [#687](https://github.com/node-saml/xml-crypto/pull/687)
+
+---
+
+## v6.4.1 (2027-01-01)
 
 ### 🐛 Bug Fixes
 
