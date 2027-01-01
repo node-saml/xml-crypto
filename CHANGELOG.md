@@ -1,6 +1,20 @@
 # Changelog
 
-## 6.4.0 (2026-10-14)
+## 6.4.1 (2027-01-01)
+
+### 🐛 Bug Fixes
+
+- [**bug**] [**security**] Escape attribute values and check names when signing [#685](https://github.com/node-saml/xml-crypto/pull/685)
+- [**bug**] fix: write SignedInfo's InclusiveNamespaces only as its exclusive C14N parameter [#677](https://github.com/node-saml/xml-crypto/pull/677)
+- [**bug**] fix: count an element once when several idAttributes match it [#671](https://github.com/node-saml/xml-crypto/pull/671)
+
+### 📚 Documentation
+
+- [**documentation**] Add a security policy and templates, and update AGENTS.md [#679](https://github.com/node-saml/xml-crypto/pull/679)
+
+---
+
+## v6.4.0 (2026-10-14)
 
 ### 🚀 Minor Changes
 
