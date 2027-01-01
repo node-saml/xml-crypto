@@ -754,6 +754,10 @@ export class SignedXml {
     /* eslint-disable-next-line deprecation/deprecation */
     for (const ref of this.getReferences()) {
       const uri = ref.uri?.[0] === "#" ? ref.uri.substring(1) : ref.uri;
+      if (uri?.includes("'")) {
+        // xpath injection
+        throw new Error("Cannot validate a uri with quotes inside it");
+      }
 
       for (const attr of this.idAttributes) {
         const elemId = elem.getAttribute(attr);
