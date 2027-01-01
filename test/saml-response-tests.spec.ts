@@ -95,7 +95,7 @@ describe("SAML response tests", function () {
     expect(sig.getSignedReferences().length).to.equal(1);
   });
 
-  it("test reference id does not contain quotes", function () {
+  it("does not validate a reference whose URI has a quote and no fragment", function () {
     const xml = fs.readFileSync("./test/static/id_with_quotes.xml", "utf-8");
     const doc = new xmldom.DOMParser().parseFromString(xml);
     const assertion = xpath.select1("//*[local-name(.)='Assertion']", doc);
@@ -108,9 +108,8 @@ describe("SAML response tests", function () {
     const sig = new SignedXml();
     sig.publicCert = fs.readFileSync("./test/static/feide_public.pem");
     sig.loadSignature(signature);
-    expect(function () {
-      sig.checkSignature(xml);
-    }, "id should not contain quotes").to.throw();
+    expect(sig.checkSignature(xml)).to.be.false;
+    expect(sig.getSignedReferences()).to.be.empty;
   });
 
   it("test validating SAML response WithComments", function () {

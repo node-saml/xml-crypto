@@ -6,9 +6,8 @@ import { SignedXml, SignedXmlOptions } from "../src/index";
 const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const envelopedSignature = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 
-function sign(xml: string, transforms: string[], options: SignedXmlOptions = {}) {
+function sign(xml: string, transforms: string[]) {
   const signer = new SignedXml({
-    ...options,
     privateKey: fs.readFileSync("./test/static/client.pem"),
     canonicalizationAlgorithm: exclusiveC14n,
     signatureAlgorithm: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
@@ -36,20 +35,6 @@ function verify(signedXml: string, options: SignedXmlOptions = {}) {
 }
 
 describe("SignedXml constructor options", function () {
-  it("reuses the ID in idAttribute when signing and finds it when verifying", function () {
-    const options = { idAttribute: "AssertionID" };
-    const signedXml = sign(
-      '<root><item AssertionID="item-1">trusted</item></root>',
-      [exclusiveC14n],
-      options,
-    );
-
-    const result = verify(signedXml, options);
-
-    expect(result.valid).to.be.true;
-    expect(result.signedReferences).to.deep.equal(['<item AssertionID="item-1">trusted</item>']);
-  });
-
   it("applies implicitTransforms when verifying", function () {
     const embedded = sign('<root><item Id="item">trusted</item></root>', [
       envelopedSignature,

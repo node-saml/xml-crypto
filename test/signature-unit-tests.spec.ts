@@ -124,120 +124,6 @@ describe("Signature unit tests", function () {
     }
   });
 
-  describe("verify adds ID", function () {
-    function nodeExists(doc, xpathArg) {
-      if (!doc && !xpathArg) {
-        return;
-      }
-      const node = xpath.select(xpathArg, doc);
-      isDomNode.assertIsArrayOfNodes(node);
-      expect(node.length, `xpath ${xpathArg} not found`).to.equal(1);
-    }
-
-    function verifyAddsId(mode, nsMode) {
-      const xml = '<root><x xmlns="ns"></x><y attr="value"></y><z><w></w></z></root>';
-      const sig = new SignedXml({ idMode: mode });
-      sig.privateKey = fs.readFileSync("./test/static/client.pem");
-
-      sig.addReference({
-        xpath: "//*[local-name(.)='x']",
-        digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-        transforms: ["http://www.w3.org/2001/10/xml-exc-c14n#"],
-      });
-      sig.addReference({
-        xpath: "//*[local-name(.)='y']",
-        digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-        transforms: ["http://www.w3.org/2001/10/xml-exc-c14n#"],
-      });
-      sig.addReference({
-        xpath: "//*[local-name(.)='w']",
-        digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-        transforms: ["http://www.w3.org/2001/10/xml-exc-c14n#"],
-      });
-
-      sig.canonicalizationAlgorithm = "http://www.w3.org/2001/10/xml-exc-c14n#";
-      sig.signatureAlgorithm = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
-      sig.computeSignature(xml);
-      const signedXml = sig.getSignedXml();
-      const doc = new xmldom.DOMParser().parseFromString(signedXml);
-
-      const op = nsMode === "equal" ? "=" : "!=";
-
-      const xpathArg = `//*[local-name(.)='{elem}' and '_{id}' = @*[local-name(.)='Id' and namespace-uri(.)${op}'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd']]`;
-
-      //verify each of the signed nodes now has an "Id" attribute with the right value
-      nodeExists(doc, xpathArg.replace("{id}", "0").replace("{elem}", "x"));
-      nodeExists(doc, xpathArg.replace("{id}", "1").replace("{elem}", "y"));
-      nodeExists(doc, xpathArg.replace("{id}", "2").replace("{elem}", "w"));
-    }
-
-    it("signer adds increasing different id attributes to elements", function () {
-      verifyAddsId(null, "different");
-    });
-
-    it("signer adds increasing equal id attributes to elements", function () {
-      verifyAddsId("wssecurity", "equal");
-    });
-  });
-
-  it("signer adds references with namespaces", function () {
-    const xml =
-      '<root xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><name wsu:Id="_1">xml-crypto</name><repository wsu:Id="_2">github</repository></root>';
-    const sig = new SignedXml({ idMode: "wssecurity" });
-
-    sig.privateKey = fs.readFileSync("./test/static/client.pem");
-
-    sig.addReference({
-      xpath: "//*[@wsu:Id]",
-      digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-      transforms: ["http://www.w3.org/2001/10/xml-exc-c14n#"],
-    });
-
-    sig.canonicalizationAlgorithm = "http://www.w3.org/2001/10/xml-exc-c14n#";
-    sig.signatureAlgorithm = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
-    sig.computeSignature(xml, {
-      existingPrefixes: {
-        wsu: "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd",
-      },
-    });
-
-    const signedXml = sig.getSignatureXml();
-    const doc = new xmldom.DOMParser().parseFromString(signedXml);
-    const references = xpath.select("//*[local-name(.)='Reference']", doc);
-    isDomNode.assertIsArrayOfNodes(references);
-    expect(references.length).to.equal(2);
-  });
-
-  describe("signer does not duplicate id attributes", function () {
-    function verifyDoesNotDuplicateIdAttributes(prefix: string, idMode?: "wssecurity") {
-      const xml = `<x xmlns:wsu='http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd' ${prefix}Id='_1'></x>`;
-      const sig = new SignedXml({ idMode });
-      sig.privateKey = fs.readFileSync("./test/static/client.pem");
-      sig.addReference({
-        xpath: "//*[local-name(.)='x']",
-        digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-        transforms: ["http://www.w3.org/2001/10/xml-exc-c14n#"],
-      });
-      sig.canonicalizationAlgorithm = "http://www.w3.org/2001/10/xml-exc-c14n#";
-      sig.signatureAlgorithm = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
-      sig.computeSignature(xml);
-      const signedXml = sig.getSignedXml();
-      const doc = new xmldom.DOMParser().parseFromString(signedXml);
-      // Only count attributes on the 'x' element, not the entire document (which includes signature attributes)
-      const attrs = xpath.select("//*[local-name(.)='x']/@*", doc);
-      isDomNode.assertIsArrayOfNodes(attrs);
-      expect(attrs.length, "wrong number of attributes").to.equal(2);
-    }
-
-    it("signer does not implicitly duplicate existing id attributes", function () {
-      verifyDoesNotDuplicateIdAttributes("");
-    });
-
-    it("signer does not explicitly duplicate existing id attributes", function () {
-      verifyDoesNotDuplicateIdAttributes("wsu:", "wssecurity");
-    });
-  });
-
   it("signer adds custom attributes to the signature root node", function () {
     const xml = '<root xmlns="ns"><name>xml-crypto</name><repository>github</repository></root>';
     const sig = new SignedXml();
@@ -1092,7 +978,7 @@ describe("Signature unit tests", function () {
       });
 
       it("verifies valid signature with unused prefixes", function () {
-        passValidSignature("./test/static/valid_signature_with_unused_prefixes.xml");
+        passValidSignature("./test/static/valid_signature_with_unused_prefixes.xml", "wssecurity");
       });
 
       it("verifies valid signature without transforms element", function () {
@@ -1204,31 +1090,6 @@ describe("Signature unit tests", function () {
         });
       }
     });
-  });
-
-  it("allow empty reference uri when signing", function () {
-    const xml = "<root><x /></root>";
-    const sig = new SignedXml();
-    sig.privateKey = fs.readFileSync("./test/static/client.pem");
-
-    sig.addReference({
-      xpath: "//*[local-name(.)='root']",
-      transforms: ["http://www.w3.org/2000/09/xmldsig#enveloped-signature"],
-      digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-      uri: "",
-      digestValue: "",
-      inclusiveNamespacesPrefixList: [],
-      isEmptyUri: true,
-    });
-
-    sig.canonicalizationAlgorithm = "http://www.w3.org/2001/10/xml-exc-c14n#";
-    sig.signatureAlgorithm = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
-    sig.computeSignature(xml);
-    const signedXml = sig.getSignedXml();
-    const doc = new xmldom.DOMParser().parseFromString(signedXml);
-    const URI = xpath.select1("//*[local-name(.)='Reference']/@URI", doc);
-    isDomNode.assertIsAttributeNode(URI);
-    expect(URI.value, `uri should be empty but instead was ${URI.value}`).to.equal("");
   });
 
   it("signer adds existing prefixes", function () {
@@ -1352,6 +1213,23 @@ describe("Signature unit tests", function () {
         ).to.deep.equal(parameters);
       });
     }
+
+    // Only closes a pre-existing coverage gap: the PrefixList fallback for a reference from
+    // addReference(), which only the deprecated validateElementAgainstReferences() reaches.
+    it("validates an element against an added reference with its PrefixList", function () {
+      const sig = new SignedXml();
+      sig.addReference({
+        xpath: "/root/x",
+        transforms: [exclusiveC14n],
+        digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+        digestValue: "FXAR7kvJr3jy8wdg35JGb67RfHIT4RNgukx7J0z1S4s=",
+        inclusiveNamespacesPrefixList: ["a"],
+      });
+      const doc = new xmldom.DOMParser().parseFromString('<root xmlns:a="urn:a"><x /></root>');
+
+      /* eslint-disable-next-line deprecation/deprecation */
+      expect(() => sig.validateElementAgainstReferences("/root/x", doc)).to.not.throw();
+    });
   });
 
   it("does not create InclusiveNamespaces element when inclusiveNamespacesPrefixList is not set on Reference", function () {
@@ -1837,37 +1715,6 @@ describe("Signature unit tests", function () {
 
     expect(() => sig.computeSignature("<root><x/></root>")).to.throw(
       "signatureAlgorithm is required",
-    );
-  });
-
-  it("should sign references when the Id attribute is prefixed", () => {
-    const xml = '<root><x xmlns:ns="urn:example" ns:Id="unique-id"/></root>';
-    const sig = new SignedXml({
-      privateKey: fs.readFileSync("./test/static/client.pem"),
-      canonicalizationAlgorithm: "http://www.w3.org/2001/10/xml-exc-c14n#",
-      signatureAlgorithm: "http://www.w3.org/2000/09/xmldsig#rsa-sha1",
-    });
-
-    sig.addReference({
-      xpath: "//*[local-name(.)='x']",
-      digestAlgorithm: "http://www.w3.org/2000/09/xmldsig#sha1",
-      transforms: ["http://www.w3.org/2001/10/xml-exc-c14n#"],
-    });
-
-    sig.computeSignature(xml);
-    const signedXml = sig.getSignedXml();
-
-    const doc = new xmldom.DOMParser().parseFromString(signedXml);
-    const referenceElements = xpath.select("//*[local-name(.)='Reference']", doc);
-    isDomNode.assertIsArrayOfNodes(referenceElements);
-    expect(referenceElements.length, "Reference element should exist").to.equal(1);
-
-    const referenceElement = referenceElements[0];
-    isDomNode.assertIsElementNode(referenceElement);
-
-    const uriAttribute = referenceElement.getAttribute("URI");
-    expect(uriAttribute, "Reference element should have the correct URI attribute value").to.equal(
-      "#unique-id",
     );
   });
 

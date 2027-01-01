@@ -78,11 +78,47 @@ export interface ObjectAttributes {
 }
 
 /**
+ * The namespace of an ID attribute.
+ *
+ * - `"unqualified"`: the attribute is in no namespace, which is what an unprefixed attribute is.
+ * - `"any"`: the attribute is in any namespace, or in none. When signing has to add it, it is
+ *   added unprefixed.
+ * - `{ uri, prefix }`: the attribute is in that namespace. `prefix` is used only when signing has
+ *   to add the attribute, and never to match it; without one, a prefix that is bound to the
+ *   namespace in scope is used, and signing throws if there is none.
+ */
+export type NamespaceSpec = "unqualified" | "any" | { uri: string; prefix?: string };
+
+/**
+ * An attribute whose value identifies an element, for a `Reference` whose `URI` is `#` followed by
+ * that value.
+ */
+export interface IdAttribute {
+  localName: string;
+  namespace: NamespaceSpec;
+}
+
+/**
  * Options for the SignedXml constructor.
  */
 export interface SignedXmlOptions {
+  /**
+   * Shorthand for `idAttributes: WS_SECURITY_ID_ATTRIBUTES`. It cannot be combined with
+   * `idAttributes` or `idAttribute`.
+   */
   idMode?: "wssecurity";
-  idAttribute?: string;
+  /**
+   * Shorthand for `idAttributes: [idAttribute]`. It cannot be combined with `idAttributes` or
+   * `idMode`.
+   */
+  idAttribute?: IdAttribute;
+  /**
+   * The attributes that hold an element's ID, in order of preference. Signing and verification
+   * recognize no other attribute, and signing adds the first one to an element that has none.
+   *
+   * @default `Id`, `ID` and `id`, each `"unqualified"`
+   */
+  idAttributes?: ReadonlyArray<IdAttribute>;
   privateKey?: crypto.KeyLike;
   publicCert?: crypto.KeyLike;
   signatureAlgorithm?: SignatureAlgorithmType;
@@ -124,7 +160,8 @@ export interface ComputeSignatureOptionsLocation {
  * - `prefix` {String} Adds a prefix for the generated signature tags
  * - `attrs` {Object} A hash of attributes and values `attrName: value` to add to the signature root node
  * - `location` {{ reference: String, action: String }}
- * - `existingPrefixes` {Object} A hash of prefixes and namespaces `prefix: namespace` already in the xml
+ * - `existingPrefixes` {Object} A hash of prefixes and namespaces `prefix: namespace` that the
+ *   reference XPath expressions use; in signature content it takes precedence over the document.
  *   An object with a `reference` key which should
  *   contain a XPath expression, an `action` key which
  *   should contain one of the following values:
@@ -150,7 +187,8 @@ export interface Reference {
   // The algorithm used to calculate the digest value of the data.
   digestAlgorithm: HashAlgorithmType;
 
-  // The URI that identifies the data to be signed.
+  // The URI of the Reference. When signing, an empty one is derived from the ID of the element
+  // that `xpath` selects, and `#` followed by an ID has to identify that element already.
   uri: string;
 
   // Optional. The digest value of the referenced data.

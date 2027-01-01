@@ -531,6 +531,30 @@ export function findAncestorXmlAttributes(node: Node): InheritedXmlAttribute[] {
   return Array.from(attributes, ([localName, value]) => ({ localName, value }));
 }
 
+export const xmlnsNamespace = "http://www.w3.org/2000/xmlns/";
+
+export function declaredPrefix(attr: Attr): string | undefined {
+  if (attr.name === "xmlns") {
+    return "";
+  }
+  return attr.name.startsWith("xmlns:") ? attr.name.substring(6) : undefined;
+}
+
+// Keyed by prefix, "" for the default namespace. An undeclaration stays as an empty URI, because
+// it hides the binding of an ancestor.
+export function findNamespaceBindings(element: Element): Map<string, string> {
+  const bindings = new Map<string, string>();
+  for (let scope: Node | null = element; isDomNode.isElementNode(scope); scope = scope.parentNode) {
+    for (const attr of Array.from(scope.attributes)) {
+      const prefix = declaredPrefix(attr);
+      if (prefix !== undefined && !bindings.has(prefix)) {
+        bindings.set(prefix, attr.value);
+      }
+    }
+  }
+  return bindings;
+}
+
 function collectAncestorNamespaces(
   node: Element,
   nsArray: NamespacePrefix[] = [],
