@@ -57,9 +57,9 @@ security-relevant. When goals conflict, this is the order:
 - **Treat the document as hostile until it is verified.** That includes the signature itself: its
   references, transforms, algorithms, and key information. Be careful with values from it in an XPath
   expression, and never widen what a reference can select.
-- **A signature can't choose the key that verifies it.** The caller decides which keys to trust. Never
-  trust a certificate because the document contains it, and never let a public key be used as an HMAC
-  secret.
+- **Trust in a key comes from the caller, never from the document.** An included key is untrusted, even
+  if the signature covers it, until it is checked against something the caller trusts, such as a root
+  certificate. Never let a public key be used as an HMAC secret.
 - **Change canonical output only to follow the specification.** It is what gets signed, so one
   different byte breaks signatures. Say in the pull request which existing signatures stop verifying.
 - **Fail closed.** Never make a check more permissive to get a test green or to ease a migration. If
