@@ -12,7 +12,7 @@ the problem. The diff and CI already show what changed.
 
 ## Change
 
-<!-- What the library does differently now. Give a reason only for a choice that a reviewer would question. Say if it affects signing, verifying, or both. -->
+<!-- What the library does differently now. Give a reason only for a choice that a reviewer would question. Say which of these it affects: signing, verifying, inclusive canonicalization, exclusive canonicalization, the synchronous methods, the asynchronous methods. -->
 
 ## Compatibility
 

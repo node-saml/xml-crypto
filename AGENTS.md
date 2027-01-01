@@ -45,8 +45,8 @@ security-relevant. When goals conflict, this is the order:
   it a patch, minor, or major.
 - Write a pull request or an issue for someone who was not there. Leave out how you got to the
   change, what you will do next, and notes for the maintainer.
-- We fix only the latest major version. Don't propose or prepare a backport; `SECURITY.md` says how
-  someone who needs one can contribute it.
+- We fix only the latest major version, so don't propose a backport. Someone who needs one can
+  contribute it, as `SECURITY.md` describes.
 - Don't edit what is generated: `lib/` by the build, and `CHANGELOG.md` from merged pull requests.
 
 ## Security
@@ -99,7 +99,8 @@ of them, and development tooling on every version CI runs.
 Removing a deprecated API is part of the work, not a someday:
 
 1. Make sure callers can move to the replacement within the current major.
-2. Mark the old API `@deprecated`, naming the replacement and the reason in one line.
+2. Mark the old API `@deprecated`, naming the replacement and the reason in one line. Warn at runtime
+   too where that is possible, because a JavaScript caller does not see the tag.
 3. Show the migration in `README.md`, in code.
 4. Keep it working and tested until the next major, then remove it.
 
