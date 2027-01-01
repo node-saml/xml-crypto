@@ -1402,6 +1402,11 @@ describe("Signature unit tests", function () {
         parameters: [prefixList],
       },
       { description: "inclusive canonicalization", algorithm: c14n, parameters: [] },
+      {
+        description: "inclusive canonicalization with comments",
+        algorithm: `${c14n}#WithComments`,
+        parameters: [],
+      },
     ];
 
     for (const { description, algorithm, parameters } of cases) {
@@ -1418,7 +1423,7 @@ describe("Signature unit tests", function () {
           transforms: ["http://www.w3.org/2000/09/xmldsig#enveloped-signature", exclusiveC14n],
           digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
         });
-        sig.computeSignature("<root><x /></root>");
+        sig.computeSignature('<root xmlns:prefix1="urn:1"><x /></root>');
 
         const canonicalizationMethod = xpath.select1(
           "//*[local-name(.)='SignedInfo']/*[local-name(.)='CanonicalizationMethod']",
@@ -1433,6 +1438,12 @@ describe("Signature unit tests", function () {
               : child.toString(),
           ),
         ]).to.deep.equal([algorithm, parameters]);
+
+        const verifier = new SignedXml({
+          publicCert: fs.readFileSync("./test/static/client_public.pem"),
+        });
+        verifier.loadSignature(sig.getSignatureXml());
+        expect(verifier.checkSignature(sig.getSignedXml())).to.be.true;
       });
     }
   });

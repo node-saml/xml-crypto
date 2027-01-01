@@ -402,7 +402,7 @@ The `SignedXml` constructor provides an abstraction for sign and verify xml docu
 - `publicCert` - string or Buffer - default `null` - the public certificate to use for verifying
 - `signatureAlgorithm` - string - the signature algorithm to use
 - `canonicalizationAlgorithm` - string - default `undefined` - the canonicalization algorithm to use
-- `inclusiveNamespacesPrefixList` - string - default `null` - a list of namespace prefixes to include during canonicalization. It is written as the `InclusiveNamespaces` `PrefixList` parameter of `SignedInfo`'s `CanonicalizationMethod` when that is exclusive canonicalization, and is not written otherwise
+- `inclusiveNamespacesPrefixList` - string - default `null` - a list of namespace prefixes to include during canonicalization. It applies to `SignedInfo`, and only when `canonicalizationAlgorithm` is exclusive canonicalization
 - `implicitTransforms` - string[] - default `[]` - a list of implicit transforms to use during verification
 - `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node
 - `getKeyInfoContent` - function - default `SignedXml.getKeyInfoContent` - a function that returns the content of the KeyInfo node
