@@ -1,17 +1,17 @@
 ---
 name: Bug report
-about: Something doesn't work as documented or as a specification requires
+about: Something does not work as documented or as a specification requires
 title: ""
 labels: bug
 assignees: ""
 ---
 
 <!--
-Is it a vulnerability? Don't post it here. Report it privately:
-https://github.com/node-saml/xml-crypto/security/advisories/new
+Is it a vulnerability? Do not post it here. Report it privately, as described in:
+https://github.com/node-saml/xml-crypto/security/policy
 
-Give the facts, briefly. Leave out background, guesses, and anything you haven't confirmed.
-Remove private keys and personal data from what you paste.
+Give only the facts, and keep them short. Leave out background, guesses, and anything that you have not
+confirmed. Do not paste private keys or personal data. Use test keys.
 -->
 
 ## What happens
@@ -20,11 +20,11 @@ Remove private keys and personal data from what you paste.
 
 ## What should happen
 
-<!-- One sentence. If a specification requires it, give the document, section, and link. -->
+<!-- One sentence. If a specification requires it, give the document, section, and link. Start from https://www.w3.org/TR/xmldsig-core1/ -->
 
 ## How to reproduce
 
-<!-- The smallest code, options, and XML that show it. A failing test is best. -->
+<!-- The smallest code, options, and XML that show the problem. A test that fails is best. -->
 
 ## Versions
 
