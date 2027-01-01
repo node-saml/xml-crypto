@@ -54,7 +54,8 @@ function escapeAttributeDelimiters(value: unknown): string {
   return String(value).replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-// https://www.w3.org/TR/xml-names/#NT-QName
+// XML 1.0, section 2.3, NameStartChar and NameChar: https://www.w3.org/TR/xml/#NT-NameStartChar
+// Namespaces in XML 1.0, section 4, QName: https://www.w3.org/TR/xml-names/#NT-QName
 // Without the characters above U+FFFF: xmldom does not read them, and drops the element.
 const nameStart =
   "A-Z_a-z\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2FF}\\u{370}-\\u{37D}\\u{37F}-\\u{1FFF}\\u{200C}-\\u{200D}" +
