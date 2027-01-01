@@ -48,6 +48,32 @@ function findSignatureValue(signature: Node): string | undefined {
   return utils.findChildren(signature, "SignatureValue")[0]?.textContent?.replace(/[\t\n\r ]/g, "");
 }
 
+// Keeps a value inside its attribute: https://www.w3.org/TR/xml/#NT-AttValue
+// `&` stays as it is, because callers pass values that they have already escaped.
+function escapeAttributeDelimiters(value: unknown): string {
+  return String(value).replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+// XML 1.0, section 2.3, NameStartChar and NameChar: https://www.w3.org/TR/xml/#NT-NameStartChar
+// Namespaces in XML 1.0, section 4, QName: https://www.w3.org/TR/xml-names/#NT-QName
+// Without the characters above U+FFFF: xmldom does not read them, and drops the element.
+const nameStart =
+  "A-Z_a-z\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2FF}\\u{370}-\\u{37D}\\u{37F}-\\u{1FFF}\\u{200C}-\\u{200D}" +
+  "\\u{2070}-\\u{218F}\\u{2C00}-\\u{2FEF}\\u{3001}-\\u{D7FF}\\u{F900}-\\u{FDCF}\\u{FDF0}-\\u{FFFD}";
+const ncName = `[${nameStart}][\\u{300}-\\u{36F}\\u{203F}-\\u{2040}\\u{B7}\\-.0-9${nameStart}]*`;
+const qName = new RegExp(`^${ncName}(?::${ncName})?$`, "u");
+
+function assertXmlName(name: string): void {
+  if (!qName.test(name)) {
+    throw new Error(`Invalid XML name: ${name}`);
+  }
+}
+
+function writeAttribute(name: string, value: unknown): string {
+  assertXmlName(name);
+  return `${name}="${escapeAttributeDelimiters(value)}"`;
+}
+
 // A Transform or CanonicalizationMethod carries only its own algorithm's parameters, and
 // InclusiveNamespaces belongs to exclusive canonicalization, in this namespace for both identifiers:
 // https://www.w3.org/TR/xmldsig-core1/#sec-Transforms
@@ -1263,6 +1289,7 @@ export class SignedXml {
 
     // automatic insertion of `:`
     if (prefix) {
+      assertXmlName(`${prefix}:Signature`);
       xmlNsAttr += `:${prefix}`;
       currentPrefix = `${prefix}:`;
     } else {
@@ -1271,7 +1298,7 @@ export class SignedXml {
 
     Object.keys(attrs).forEach(function (name) {
       if (name !== "xmlns" && name !== xmlNsAttr) {
-        signatureAttrs.push(`${name}="${attrs[name]}"`);
+        signatureAttrs.push(writeAttribute(name, attrs[name]));
       }
     });
 
@@ -1287,7 +1314,7 @@ export class SignedXml {
 
     let existingPrefixesString = "";
     Object.keys(existingPrefixes).forEach(function (key) {
-      existingPrefixesString += `xmlns:${key}="${existingPrefixes[key]}" `;
+      existingPrefixesString += `${writeAttribute(`xmlns:${key}`, existingPrefixes[key])} `;
     });
 
     // A trick to remove the namespaces that already exist in the xml
@@ -1568,7 +1595,7 @@ export class SignedXml {
     let keyInfoAttrs = "";
     if (this.keyInfoAttributes) {
       Object.keys(this.keyInfoAttributes).forEach((name) => {
-        keyInfoAttrs += ` ${name}="${this.keyInfoAttributes[name]}"`;
+        keyInfoAttrs += ` ${writeAttribute(name, this.keyInfoAttributes[name])}`;
       });
     }
 
@@ -1596,7 +1623,7 @@ export class SignedXml {
         Object.keys(obj.attributes).forEach((name) => {
           const value = obj.attributes?.[name];
           if (value !== undefined) {
-            objectAttrs += ` ${name}="${value}"`;
+            objectAttrs += ` ${writeAttribute(name, value)}`;
           }
         });
       }
@@ -1807,8 +1834,8 @@ export class SignedXml {
       isExclusiveC14n(transform.getAlgorithmName())
     ) {
       res += ">";
-      res += `<InclusiveNamespaces PrefixList="${this.inclusiveNamespacesPrefixList.join(
-        " ",
+      res += `<InclusiveNamespaces PrefixList="${escapeAttributeDelimiters(
+        this.inclusiveNamespacesPrefixList.join(" "),
       )}" xmlns="${exclusiveC14nNamespace}"/>`;
       res += `</${currentPrefix}CanonicalizationMethod>`;
     } else {

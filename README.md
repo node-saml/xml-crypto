@@ -404,7 +404,7 @@ The `SignedXml` constructor provides an abstraction for sign and verify xml docu
 - `canonicalizationAlgorithm` - string - default `undefined` - the canonicalization algorithm to use
 - `inclusiveNamespacesPrefixList` - string - default `null` - a list of namespace prefixes to include during canonicalization. It applies to `SignedInfo`, and only when `canonicalizationAlgorithm` is exclusive canonicalization
 - `implicitTransforms` - string[] - default `[]` - a list of implicit transforms to use during verification
-- `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node
+- `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node. In a value, write `&` as `&amp;`
 - `getKeyInfoContent` - function - default `SignedXml.getKeyInfoContent` - a function that returns the content of the KeyInfo node
 - `getCertFromKeyInfo` - function - default `noop` - a function that returns the certificate from the `<KeyInfo />` node
 
@@ -426,7 +426,7 @@ To sign xml documents:
   - `xml` - a string containing a xml document
   - `options` - an object with the following properties:
     - `prefix` - adds this value as a prefix for the generated signature tags
-    - `attrs` - a hash of attributes and values `attrName: value` to add to the signature root node
+    - `attrs` - a hash of attributes and values `attrName: value` to add to the signature root node. In a value, write `&` as `&amp;`
     - `location` - customize the location of the signature, pass an object with a `reference` key which should contain a XPath expression to a reference node, an `action` key which should contain one of the following values: `append`, `prepend`, `before`, `after`
     - `existingPrefixes` - A hash of prefixes and namespaces `prefix: namespace` that shouldn't be in the signature because they already exist in the xml
 - `computeSignatureAsync(xml, [options])` - `computeSignature` for a signature algorithm that signs asynchronously; returns a promise for the `SignedXml` instance. See [Asynchronous signing and verification](#asynchronous-signing-and-verification)
@@ -885,7 +885,7 @@ sig.computeSignature(xml, {
 
 ### How to add custom Objects to the signature
 
-Use the `objects` option when creating a SignedXml instance to add custom Objects to the signature.
+Use the `objects` option when creating a SignedXml instance to add custom Objects to the signature. In an attribute value, write `&` as `&amp;`. `content` is XML, so escape any text in it.
 
 ```javascript
 const { SignedXml } = require("xml-crypto");

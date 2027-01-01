@@ -63,7 +63,8 @@ export interface GetKeyInfoContentArgs {
 }
 
 /**
- * Object attributes as defined in XMLDSig spec and are emitted verbatim
+ * Object attributes as defined in XMLDSig spec. `"` and `<` in a value are escaped, and `&` is written
+ * as it is, so escape it unless it starts an entity reference.
  * @see https://www.w3.org/TR/xmldsig-core/#sec-Object
  */
 export interface ObjectAttributes {
