@@ -764,14 +764,14 @@ export class SignedXml {
       // xpath injection
       throw new Error("Cannot validate a uri with quotes inside it");
     } else {
-      let num_elements_for_id = 0;
+      const elementsWithId = new Set<unknown>();
       for (const attr of this.idAttributes) {
         const tmp_elemXpath = `//*[@*[local-name(.)='${attr}']='${uri}']`;
         const tmp_elem = xpath.select(tmp_elemXpath, doc);
         if (utils.isArrayHasLength(tmp_elem)) {
-          num_elements_for_id += tmp_elem.length;
+          tmp_elem.forEach((element) => elementsWithId.add(element));
 
-          if (num_elements_for_id > 1) {
+          if (elementsWithId.size > 1) {
             throw new Error(
               "Cannot validate a document which contains multiple elements with the " +
                 "same value for the ID / Id / Id attributes, in order to prevent " +

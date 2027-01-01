@@ -1,147 +1,141 @@
 # AGENTS.md
 
-## What this is
+How we maintain this project, for any agent or person changing it. `README.md` documents how to use
+the library.
 
-`xml-crypto` implements XML digital signatures for Node.js. It is published to npm and
-depended on by security-sensitive projects such as `node-saml`, so a bug here can become
-an authentication bypass downstream. Treat every change as security-relevant.
+`xml-crypto` creates and verifies XML digital signatures for Node.js. It decides which XML a
+signature covers and whether that signature is valid, so a bug here becomes an authentication bypass
+in every application that uses it, such as through `node-saml`.
 
-## Purpose and scope
+## Goals
 
-Keep the library secure, spec-compliant, and easy to use. Verify a concrete security,
-correctness, conformance, or usability problem before proposing or doing work.
+People choose this library because they want something secure. Treat every change as
+security-relevant. When goals conflict, this is the order:
 
-## Layout
+1. **Secure.** The easy way to use the library is the secure way.
+2. **Spec-compliant.** Behavior follows XML Signature and the canonicalization specifications, and the
+   change cites them.
+3. **Compatible, as semver defines it.** We are willing to break callers to remove a footgun, but
+   only in a major. Rejecting input that was accepted only because of a bug is a fix, not a break,
+   unless `README.md` says that input is accepted.
 
-- `src/` — TypeScript source; the only code that ships.
-- `src/index.ts` — the public barrel. Anything re-exported here is public API.
-- `src/signed-xml.ts` — the core signing and verification logic.
-- `test/*.spec.ts` — Mocha specs.
-- `test/static/` — fixtures. See the warning below.
-- `lib/` — build output. Generated; never edit.
+## This file
 
-## Commands
+- **It wins over precedent.** The code carries years of contributions, and some predate these
+  standards. An existing pattern that contradicts a rule here is a debt, not permission to copy it.
+- **It holds direction, not notes.** Something true of one function, option, or bug belongs in the
+  code it describes, as a short comment or a test. Don't add a rule here because of the change you
+  are working on.
+- **It changes only when the maintainer asks.**
 
-- `npm run build` — compile `src/` to `lib/`.
-- `npm test` — `nyc mocha` over `test/*.spec.ts`.
-- `npm run lint` — ESLint plus `prettier --check`.
-- `npm run lint:fix` — ESLint `--fix` plus `prettier --write`; rewrites files.
+## Working on a change
 
-Run `npm run build && npm test && npm run lint` before calling work done.
+- The maintainer decides what gets worked on, opened, and merged. Verify that a problem is real
+  before proposing work on it, and say what you verified and how.
+- Read the implementation, tests, `README.md`, and public API involved before changing behavior.
+  Don't infer behavior from a name or an issue description when the repository can answer.
+- Keep a change to the problem it was asked to solve. Report other problems you find; don't fix them
+  in the same change.
+- Within that scope, be complete. Check signing and verifying, inclusive and exclusive
+  canonicalization, and the synchronous and asynchronous methods. Say in the pull request which ones
+  the change reaches.
+- Run `npm run build && npm test && npm run lint` before calling work done. Report what you ran and
+  what you didn't.
+- Fill in the pull request template. Say what changes for existing callers, and whether that makes
+  it a patch, minor, or major.
+- Write a pull request or an issue for someone who was not there. Leave out how you got to the
+  change, what you will do next, and notes for the maintainer.
+- We fix only the latest major version, so don't propose a backport. Someone who needs one can
+  contribute it, as `SECURITY.md` describes.
+- Don't edit what is generated: `lib/` by the build, and `CHANGELOG.md` from merged pull requests.
 
-## Hard constraints
+## Security
 
-### Fixtures are byte-sensitive
+- **Return only the XML that was signed.** Verification gives the caller the exact XML that the
+  signature covers, and only after every reference and the signature value are valid. Otherwise it
+  gives nothing. This is the most important rule here.
+- **Treat the document as hostile until it is verified.** That includes the signature itself: its
+  references, transforms, algorithms, and key information. Be careful with values from it in an XPath
+  expression, and never widen what a reference can select.
+- **Trust in a key comes from the caller, never from the document.** An included key is untrusted, even
+  if the signature covers it, until it is checked against something the caller trusts, such as a root
+  certificate. Never let a public key be used as an HMAC secret.
+- **Change canonical output only to follow the specification.** It is what gets signed, so one
+  different byte breaks signatures. Say in the pull request which existing signatures stop verifying.
+- **Fail closed.** Never make a check more permissive to get a test green or to ease a migration. If
+  input you believe is legitimate is rejected, establish whether the check is wrong.
+- **Reject ambiguity rather than resolving it.** When a document admits two readings, such as two
+  elements with the same ID, refuse it. Don't pick one, not even "the one that verifies."
+- **Compare secrets in constant time**, such as an HMAC. A test can't catch the difference.
+- **Say why.** Reject with a specific error. It is how an integrator tells a misconfiguration from an
+  attack.
+- **Prove it.** An invariant that no test can fail is not an invariant. When you add or change one,
+  add the test that catches its violation, and watch it fail first.
 
-`test/static/` contains XML signature fixtures. Canonicalization and digests depend on
-the exact bytes, so reformatting whitespace silently invalidates signatures and the
-failure can look unrelated. `.prettierignore` excludes that directory — keep it that
-way, and never run a formatter over it.
+## Make the caller choose
 
-### The supported Node floor is real
+A default that makes a security decision for the caller is a footgun: the caller lives with the
+consequence and never learns there was a choice.
 
-`engines` in `package.json` is the contract, and the matrix in
-`.github/workflows/ci.yml` runs the suite on every supported version, oldest included.
-Read both rather than assuming; they change. Development tooling has to install and run
-on the _oldest_ entry, not just the newest.
+- **A security-relevant option has no default.** Leaving it out throws, naming the option. Where a
+  default is unavoidable, it is the secure one, or it does nothing.
+- When requiring the choice would break existing callers, add the option now, warn when it is left
+  out, and require it in the next major.
+- Dangerous but legitimate behavior, such as HMAC, stays off until the caller asks for it by name.
+- Validate options as early as possible, including their types: a JavaScript caller can pass the
+  string `"false"`.
+- Document the choice in `README.md`, with the sensible values and their trade-offs. An option change
+  that doesn't reach `README.md` isn't finished.
 
-### The public API is semver-bound
+## Compatibility
 
-Changing or removing anything re-exported from `src/index.ts`, or altering types in
-`src/types.ts`, is breaking for consumers. Changes confined to `devDependencies`,
-tests, CI, or tooling are not.
+Everything exported from `src/index.ts` is public API, including types. Adding a required option,
+renaming or removing a field, and tightening a default are all breaking. So is dropping a Node
+version. Changes confined to tests, CI, or `devDependencies` are not.
 
-## Security posture
+`engines` in `package.json` is the contract for Node versions. Shipped code has to work on the oldest
+of them, and development tooling on every version CI runs.
 
-- Verification must fail closed. Never make a check more permissive to get a test green.
-- Preserve constant-time comparison where it is used (HMAC verification).
-- Be careful with XPath. Expressions can originate from the document under inspection;
-  do not broaden what a reference is able to select.
-- Prefer an explicit error over silently accepting a malformed document.
+Removing a deprecated API is part of the work, not a someday:
 
-## API design
-
-Prefer removing footguns over adding convenience. A default that makes a security
-decision on the caller's behalf is a footgun: the caller lives with the consequence
-without ever having made the choice.
-
-- Don't add a default for anything security-relevant. Throw instead: the errors
-  `signatureAlgorithm is required` and `digestAlgorithm is required` exist so that
-  nobody silently inherits SHA-1.
-- Where guessing at an extension point would be dangerous, ship an inert default rather
-  than a working one. `getCertFromKeyInfo` defaults to `SignedXml.noop`, not to "trust
-  the certificate embedded in the document" — that default would let an attacker supply
-  the key that verifies their own signature.
-- Keep dangerous-but-legitimate features off until asked for. HMAC is supported, but the
-  caller has to call `enableHMAC()`.
-- A choice is only real if it is documented. When you require the implementer to decide,
-  list the sensible options and their trade-offs in `README.md` so they can choose
-  knowingly.
+1. Make sure callers can move to the replacement within the current major.
+2. Mark the old API `@deprecated`, naming the replacement and the reason in one line. Warn at runtime
+   too where that is possible, because a JavaScript caller does not see the tag.
+3. Show the migration in `README.md`, in code.
+4. Keep it working and tested until the next major, then remove it.
 
 ## Tests
 
-Tests should protect observable behavior rather than implementation details. Favor tests
-that establish what the library accepts, rejects, emits, or considers trustworthy.
-Security regressions are especially important: a test should ensure that malformed or
-adversarial XML cannot cause the library to report untrusted data as valid.
+Tests protect durable, observable behavior: what the library accepts, rejects, emits, or considers
+trustworthy. Add one whenever a change alters any of these.
 
-- Test at a public boundary for the behavior being changed.
-- Where possible, start with XML and a configuration a JavaScript caller could actually
-  provide, then exercise the public API.
-- Test an algorithm or utility directly only when it has an independently defined
-  observable contract, such as canonicalization or exported encoding utilities. Assert its
-  externally meaningful input/output behavior rather than its private implementation.
-- Do not unit-test private methods merely to increase coverage or mirror their
-  implementation. Uncovered code indicates either inadequately tested public behavior or
-  code that may be unnecessary; determine which rather than adding private-method tests
-  merely to increase coverage.
-- Add a test when a change alters what the library accepts, rejects, emits, or considers
-  trustworthy.
-- For a bug fix, observe the regression test failing for the reported reason before
-  applying the fix.
+- Test through the public API, with XML and a configuration that a real caller could have. Test a
+  utility or an algorithm directly only when it has a contract of its own, such as canonicalization.
+- For a bug fix, watch the regression test fail _for the reported reason_ before applying the fix. A
+  test that fails for another reason proves nothing.
+- Assert the specific rejection, not just that something was rejected.
+- Never edit or reformat a signed fixture in `test/static/`. Its signature covers the exact bytes.
+  Generate a new one instead, and keep the directory in `.prettierignore`.
+- Don't share mutable state between tests. They run in random order.
+- Don't write tests to raise coverage or to check deprecation warnings. Uncovered code is either
+  inadequately tested behavior or unnecessary; find out which.
 
-## Style
+## Code and comments
 
-- Strict TypeScript (`strict: true`), CommonJS, target ES2020.
-- Two lint rules bite often: `deprecation/deprecation` is an error, so calling a
-  deprecated API fails lint even when it works; `@typescript-eslint/no-non-null-assertion`
-  is an error, so no `!` assertions.
-- Prettier owns formatting (`printWidth: 100`). Don't hand-format.
+Tooling owns style: strict TypeScript, ESLint, and Prettier. Don't hand-format or work around a rule.
 
-## Comments
+Code describes itself. Name things well and keep functions small, so that the _what_ and the _how_
+don't need prose that goes stale.
 
-Code describes itself. Name things well and keep functions small enough that the _what_
-and the _how_ are readable from the code, then don't restate them in prose that goes
-stale the first time someone edits the line below it.
-
-Comment only what the code cannot say: _why_ something is done, what would break if it
-were done the obvious way, and which non-obvious constraint is being satisfied. Comment a
-hazard only when a test can't practically catch it, like the constant-time HMAC comparison.
-Typically, well-written tests and code are self-documenting.
-
-Don't narrate history. A bug the code no longer has belongs in the commit message and the
-PR, and `git blame` leads there.
-
-If a comment is needed at all, keep it DRY. The `it()` name is usually the whole comment.
-Link a spec the code implements, but link an issue only for a tricky edge case, where
-whoever breaks the test might otherwise decide the test is wrong. Cite, don't quote:
-prefer a section number and a URL over the sentence they contain. Keep it to a line or two.
-
-A comment reading "loop over the references" above a loop over references, or one
-restating a field's name as a sentence, earns nothing and costs a review every time the
-code beneath it changes. Delete those rather than update them.
-
-JSDoc on exported API is a separate thing and is welcome: it documents the contract for
-consumers and surfaces in their editor. Keep it about the contract — parameters, return
-values, what throws, what is deprecated — not about the implementation. Reserve the `/** */`
-form for that; on internal code and tests it advertises a contract that isn't there.
-
-## Conventions
-
-- Keep changes minimal and focused; use modern semantic coding practices.
-- Work in `src/` and `test/` unless asked otherwise.
-- Never edit `node_modules/` or `lib/`.
-- Before changing behavior, read the relevant implementation, tests, and public API. Do
-  not infer behavior from names or issue descriptions when the repository can answer the
-  question. Keep the change scoped to the requested problem; do not combine bug fixes with
-  unrelated refactoring or cleanup.
+- Comment only what the code cannot say: why it is done, or what would break if it were done the
+  obvious way. Keep it to a line or two, next to the code it is about.
+- Comment on a hazard only when a test can't practically catch it.
+- Don't narrate history. That belongs in the commit message and the pull request.
+- Cite the specification where the code implements it, by section and URL; don't quote it. Link an
+  issue only for an edge case that someone might otherwise "fix".
+- In tests, the `it()` name is usually the whole comment.
+- Write `README.md`, `SECURITY.md`, the templates, pull requests, issues, and comments on them for
+  readers whose first language is not English. Use short, active sentences with one idea each, and
+  one term for each concept. Don't use idioms or contractions there.
+- `/** */` is for exported API, and documents its contract: parameters, results, what throws, and
+  what is deprecated.
