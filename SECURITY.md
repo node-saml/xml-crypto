@@ -28,6 +28,6 @@ data.
 
 ## Denial of service
 
-Report it privately only if a few small documents, without a valid signature, can crash or hang the
-server. Open a public issue for anything else that is slow or uses too much memory. Your application
-must limit the size and rate of requests.
+Report it privately if a few small documents can crash or hang the server, even if they need a valid
+signature. Open a public issue for any other performance problem. Your application must limit the
+size and rate of requests.
