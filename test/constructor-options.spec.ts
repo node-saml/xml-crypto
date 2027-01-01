@@ -52,8 +52,20 @@ describe("SignedXml constructor options", function () {
 
   it("verifies when idAttribute repeats one of the default ID attributes", function () {
     const signedXml = sign('<root><item Id="item-1">trusted</item></root>', [exclusiveC14n]);
+    const result = verify(signedXml, { idAttribute: "Id" });
 
-    expect(verify(signedXml, { idAttribute: "Id" }).valid).to.be.true;
+    expect(result.valid).to.be.true;
+    expect(result.signedReferences).to.deep.equal(['<item Id="item-1">trusted</item>']);
+  });
+
+  it("verifies when one element has the same value in two ID attributes", function () {
+    const signedXml = sign('<root><item ID="item-1" Id="item-1">trusted</item></root>', [
+      exclusiveC14n,
+    ]);
+    const result = verify(signedXml);
+
+    expect(result.valid).to.be.true;
+    expect(result.signedReferences).to.deep.equal(['<item ID="item-1" Id="item-1">trusted</item>']);
   });
 
   it("applies implicitTransforms when verifying", function () {
