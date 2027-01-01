@@ -131,10 +131,7 @@ When verifying:
   [schema](https://www.w3.org/TR/xmldsig-core1/#sec-Transforms) requires the attribute.
 - an `InclusiveNamespaces` element outside the `http://www.w3.org/2001/10/xml-exc-c14n#`
   [namespace](https://www.w3.org/TR/xml-exc-c14n/#sec-Use), whose `PrefixList` is applied all the
-  same. xml-crypto 6.3.2 and earlier wrote one in a `Reference` signed with
-  `xml-exc-c14n#WithComments` and a prefix list, and 6.4.0 and earlier in `SignedInfo`
-  canonicalized with anything but `xml-exc-c14n#` and a prefix list, so documents signed that way
-  need signing again.
+  same. Sign these documents again.
 
 When signing:
 
