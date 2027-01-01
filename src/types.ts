@@ -89,6 +89,19 @@ export interface SignedXmlOptions {
   canonicalizationAlgorithm?: CanonicalizationAlgorithmType;
   inclusiveNamespacesPrefixList?: string | string[];
   implicitTransforms?: ReadonlyArray<CanonicalizationOrTransformAlgorithmType>;
+  /**
+   * Maximum number of transforms allowed per Reference, or `null` for no limit. The
+   * `implicitTransforms`, and the canonicalization appended when a Reference's transforms are
+   * empty or end with enveloped-signature, count toward it.
+   * @default null
+   */
+  maxTransforms?: number | null;
+  /**
+   * Maximum number of Reference elements allowed in SignedInfo, or `null` for no limit.
+   * Checked before any reference is processed.
+   * @default null
+   */
+  maxReferences?: number | null;
   keyInfoAttributes?: Record<string, string>;
   getKeyInfoContent?(args?: GetKeyInfoContentArgs): string | null;
   getCertFromKeyInfo?(keyInfo?: Node | null): string | null;

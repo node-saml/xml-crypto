@@ -160,6 +160,8 @@ export class SignedXml {
     },
   };
   implicitTransforms: ReadonlyArray<CanonicalizationOrTransformAlgorithmType> = [];
+  maxTransforms: number | null;
+  maxReferences: number | null;
   keyInfoAttributes: { [attrName: string]: string } = {};
   getKeyInfoContent = SignedXml.getKeyInfoContent;
   getCertFromKeyInfo = SignedXml.getCertFromKeyInfo;
@@ -251,6 +253,8 @@ export class SignedXml {
       canonicalizationAlgorithm,
       inclusiveNamespacesPrefixList,
       implicitTransforms,
+      maxTransforms,
+      maxReferences,
       keyInfoAttributes,
       getKeyInfoContent,
       getCertFromKeyInfo,
@@ -273,6 +277,10 @@ export class SignedXml {
       this.inclusiveNamespacesPrefixList = inclusiveNamespacesPrefixList;
     }
     this.implicitTransforms = implicitTransforms ?? this.implicitTransforms;
+    utils.assertValidLimit("maxTransforms", maxTransforms);
+    this.maxTransforms = maxTransforms ?? null;
+    utils.assertValidLimit("maxReferences", maxReferences);
+    this.maxReferences = maxReferences ?? null;
     this.keyInfoAttributes = keyInfoAttributes ?? this.keyInfoAttributes;
     this.getKeyInfoContent = getKeyInfoContent ?? this.getKeyInfoContent;
     this.getCertFromKeyInfo = getCertFromKeyInfo ?? SignedXml.noop;
@@ -500,7 +508,7 @@ export class SignedXml {
       throw new Error("Could not parse unverifiedSignedInfoCanon into a document");
     }
 
-    const references = utils.findChildren(unverifiedSignedInfoDoc, "Reference");
+    const references = this.findReferences(unverifiedSignedInfoDoc);
     if (!utils.isArrayHasLength(references)) {
       if (callback) {
         callback(new Error("could not find any Reference elements"), false);
@@ -897,7 +905,7 @@ export class SignedXml {
     const signedInfoDoc = temporaryCanonSignedInfoXml.documentElement;
 
     this.references = [];
-    const references = utils.findChildren(signedInfoDoc, "Reference");
+    const references = this.findReferences(signedInfoDoc);
 
     if (!utils.isArrayHasLength(references)) {
       throw new Error("could not find any Reference elements");
@@ -909,6 +917,16 @@ export class SignedXml {
 
     this.signatureValue = findSignatureValue(signatureNode) ?? "";
     this.keyInfo = utils.findChildren(signatureNode, "KeyInfo")[0] ?? null;
+  }
+
+  private findReferences(signedInfo: Node): Element[] {
+    const references = utils.findChildren(signedInfo, "Reference");
+    if (this.maxReferences !== null && references.length > this.maxReferences) {
+      throw new Error(
+        `Number of references (${references.length}) exceeds the maximum allowed (${this.maxReferences})`,
+      );
+    }
+    return references;
   }
 
   /**
@@ -1003,6 +1021,12 @@ export class SignedXml {
     const refUri = isDomNode.isElementNode(refNode)
       ? refNode.getAttribute("URI") || undefined
       : undefined;
+
+    if (this.maxTransforms !== null && transforms.length > this.maxTransforms) {
+      throw new Error(
+        `Number of transforms (${transforms.length}) exceeds the maximum allowed (${this.maxTransforms})`,
+      );
+    }
 
     this.addReference({
       transforms,
