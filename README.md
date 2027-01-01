@@ -131,8 +131,7 @@ When verifying:
   [schema](https://www.w3.org/TR/xmldsig-core1/#sec-Transforms) requires the attribute.
 - an `InclusiveNamespaces` element outside the `http://www.w3.org/2001/10/xml-exc-c14n#`
   [namespace](https://www.w3.org/TR/xml-exc-c14n/#sec-Use), whose `PrefixList` is applied all the
-  same. xml-crypto 6.3.2 and earlier wrote one when signing with `xml-exc-c14n#WithComments` and a
-  prefix list, so documents signed that way need signing again.
+  same. Sign these documents again.
 
 When signing:
 
@@ -403,7 +402,7 @@ The `SignedXml` constructor provides an abstraction for sign and verify xml docu
 - `publicCert` - string or Buffer - default `null` - the public certificate to use for verifying
 - `signatureAlgorithm` - string - the signature algorithm to use
 - `canonicalizationAlgorithm` - string - default `undefined` - the canonicalization algorithm to use
-- `inclusiveNamespacesPrefixList` - string - default `null` - a list of namespace prefixes to include during canonicalization
+- `inclusiveNamespacesPrefixList` - string - default `null` - a list of namespace prefixes to include during canonicalization. It applies to `SignedInfo`, and only when `canonicalizationAlgorithm` is exclusive canonicalization
 - `implicitTransforms` - string[] - default `[]` - a list of implicit transforms to use during verification
 - `keyInfoAttributes` - object - default `{}` - a hash of attributes and values `attrName: value` to add to the KeyInfo node
 - `getKeyInfoContent` - function - default `SignedXml.getKeyInfoContent` - a function that returns the content of the KeyInfo node

@@ -48,9 +48,10 @@ function findSignatureValue(signature: Node): string | undefined {
   return utils.findChildren(signature, "SignatureValue")[0]?.textContent?.replace(/[\t\n\r ]/g, "");
 }
 
-// A Transform carries only its own algorithm's parameters, and InclusiveNamespaces belongs to
-// exclusive canonicalization, in this namespace for both identifiers:
+// A Transform or CanonicalizationMethod carries only its own algorithm's parameters, and
+// InclusiveNamespaces belongs to exclusive canonicalization, in this namespace for both identifiers:
 // https://www.w3.org/TR/xmldsig-core1/#sec-Transforms
+// https://www.w3.org/TR/xmldsig-core1/#sec-CanonicalizationMethod
 // https://www.w3.org/TR/xml-exc-c14n/#sec-Use
 const exclusiveC14nNamespace = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
@@ -1801,11 +1802,14 @@ export class SignedXml {
 
     let res = `<${currentPrefix}SignedInfo>`;
     res += `<${currentPrefix}CanonicalizationMethod Algorithm="${transform.getAlgorithmName()}"`;
-    if (utils.isArrayHasLength(this.inclusiveNamespacesPrefixList)) {
+    if (
+      utils.isArrayHasLength(this.inclusiveNamespacesPrefixList) &&
+      isExclusiveC14n(transform.getAlgorithmName())
+    ) {
       res += ">";
       res += `<InclusiveNamespaces PrefixList="${this.inclusiveNamespacesPrefixList.join(
         " ",
-      )}" xmlns="${transform.getAlgorithmName()}"/>`;
+      )}" xmlns="${exclusiveC14nNamespace}"/>`;
       res += `</${currentPrefix}CanonicalizationMethod>`;
     } else {
       res += " />";
