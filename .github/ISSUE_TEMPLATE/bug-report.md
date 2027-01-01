@@ -24,9 +24,11 @@ confirmed. Do not paste private keys or personal data. Use test keys.
 
 ## How to reproduce
 
-<!-- The smallest code, options, and XML that show the problem. A test that fails is best. -->
+<!-- The smallest code, options, and XML that show the problem. A test that fails is best. Attach the XML as a file, because a change of one space can break a signature. Include the public key or certificate that verifies it. -->
 
 ## Versions
 
 - `xml-crypto`:
+- Last `xml-crypto` version that worked, if any:
 - Node.js:
+- Other software that creates or verifies the signature, if any:

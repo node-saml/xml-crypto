@@ -16,7 +16,7 @@ the problem. The diff and CI already show what changed.
 
 ## Compatibility
 
-<!-- Patch, minor, or major? What would an existing caller notice? -->
+<!-- Patch, minor, or major? What would an existing caller notice? Say if any existing signatures stop verifying. -->
 
 ## Specification
 
