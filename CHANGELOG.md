@@ -1,6 +1,14 @@
 # Changelog
 
-## 6.4.2 (2027-01-01)
+## 6.4.3 (2027-01-02)
+
+### 🐛 Bug Fixes
+
+- [**bug**] [**security**] Verify the signature value before the references [#688](https://github.com/node-saml/xml-crypto/pull/688)
+
+---
+
+## v6.4.2 (2027-01-01)
 
 ### 🐛 Bug Fixes
 
