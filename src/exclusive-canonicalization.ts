@@ -3,6 +3,7 @@ import type {
   CanonicalizationOrTransformationAlgorithmProcessOptions,
   NamespacePrefix,
 } from "./types";
+import { NamespaceScope } from "./namespace-scope";
 import * as utils from "./utils";
 import * as isDomNode from "@xmldom/is-dom-node";
 import { deprecate } from "util";
@@ -19,6 +20,8 @@ export function warnUnlessExclusiveC14nNamespace(inclusiveNamespaces: Element): 
     warnInclusiveNamespacesNamespace();
   }
 }
+
+type NamespaceLookup = { scope: NamespaceScope; inclusivePrefixes: Set<string> };
 
 export class ExclusiveCanonicalization implements CanonicalizationOrTransformationAlgorithm {
   protected includeComments = false;
@@ -92,6 +95,8 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
    * @param {Array} prefixesInScope. The prefixes defined on this node
    *                parents which are a part of the output set
    * @param {String} defaultNs. The current default namespace
+   * @param lookup Replaces `prefixesInScope` and `inclusiveNamespacesPrefixList` when
+   *   {@link process} gives it.
    * @return {String}
    * @deprecated Will be private in 7.0. Call {@link process} instead of calling or overriding it.
    * @api private
@@ -102,6 +107,7 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
     defaultNs,
     defaultNsForPrefix,
     inclusiveNamespacesPrefixList: string[],
+    lookup?: NamespaceLookup,
   ) {
     utils.warnOutsideProcess(this);
     let i;
@@ -111,33 +117,35 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
     const nsListToRender: NamespacePrefix[] = [];
     const currNs = node.namespaceURI || "";
 
+    const isInScope = (prefix: string, namespaceURI: string) =>
+      lookup
+        ? lookup.scope.isBound(prefix, namespaceURI)
+        : utils.isPrefixInScope(prefixesInScope, prefix, namespaceURI);
+    const isInclusive = (prefix: string) =>
+      lookup
+        ? lookup.inclusivePrefixes.has(prefix)
+        : inclusiveNamespacesPrefixList.includes(prefix);
+    const renderDeclaration = (prefix: string, namespaceURI: string) => {
+      nsListToRender.push({ prefix, namespaceURI });
+      if (lookup) {
+        lookup.scope.bind(prefix, namespaceURI);
+      } else {
+        prefixesInScope.push({ prefix, namespaceURI });
+      }
+    };
+
     //handle the namespaceof the node itself
     if (node.prefix) {
-      if (
-        !utils.isPrefixInScope(
-          prefixesInScope,
-          node.prefix,
-          node.namespaceURI || defaultNsForPrefix[node.prefix],
-        )
-      ) {
-        nsListToRender.push({
-          prefix: node.prefix,
-          namespaceURI: node.namespaceURI || defaultNsForPrefix[node.prefix],
-        });
-        prefixesInScope.push({
-          prefix: node.prefix,
-          namespaceURI: node.namespaceURI || defaultNsForPrefix[node.prefix],
-        });
+      const namespaceURI = node.namespaceURI || defaultNsForPrefix[node.prefix];
+      if (!isInScope(node.prefix, namespaceURI)) {
+        renderDeclaration(node.prefix, namespaceURI);
       }
     }
 
     const currentDefaultNs = node.prefix
       ? (node.getAttributeNode("xmlns")?.value ?? defaultNs)
       : currNs;
-    if (
-      (!node.prefix || inclusiveNamespacesPrefixList.includes("#default")) &&
-      defaultNs !== currentDefaultNs
-    ) {
+    if ((!node.prefix || isInclusive("#default")) && defaultNs !== currentDefaultNs) {
       newDefaultNs = currentDefaultNs;
       res.push(' xmlns="', utils.encodeSpecialCharactersInAttribute(newDefaultNs), '"');
     }
@@ -151,23 +159,21 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
         //the prefix is not defined already
         if (
           attr.prefix === "xmlns" &&
-          !utils.isPrefixInScope(prefixesInScope, attr.localName, attr.value) &&
-          inclusiveNamespacesPrefixList.indexOf(attr.localName) >= 0
+          !isInScope(attr.localName, attr.value) &&
+          isInclusive(attr.localName)
         ) {
-          nsListToRender.push({ prefix: attr.localName, namespaceURI: attr.value });
-          prefixesInScope.push({ prefix: attr.localName, namespaceURI: attr.value });
+          renderDeclaration(attr.localName, attr.value);
         }
 
         //handle all prefixed attributes that are not xmlns definitions and where
         //the prefix is not defined already
         if (
           attr.prefix &&
-          !utils.isPrefixInScope(prefixesInScope, attr.prefix, attr.namespaceURI) &&
+          !isInScope(attr.prefix, attr.namespaceURI) &&
           attr.prefix !== "xmlns" &&
           attr.prefix !== "xml"
         ) {
-          nsListToRender.push({ prefix: attr.prefix, namespaceURI: attr.namespaceURI });
-          prefixesInScope.push({ prefix: attr.prefix, namespaceURI: attr.namespaceURI });
+          renderDeclaration(attr.prefix, attr.namespaceURI);
         }
       }
     }
@@ -193,6 +199,7 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
     defaultNs,
     defaultNsForPrefix,
     inclusiveNamespacesPrefixList: string[],
+    lookup?: NamespaceLookup,
   ) {
     utils.warnOutsideProcess(this);
     if (isDomNode.isDocumentNode(node)) {
@@ -214,6 +221,7 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
               defaultNs,
               defaultNsForPrefix,
               inclusiveNamespacesPrefixList,
+              lookup,
             ),
           );
         }
@@ -231,8 +239,6 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
     }
 
     if (isDomNode.isElementNode(node)) {
-      let i;
-      let pfxCopy;
       /* eslint-disable-next-line deprecation/deprecation */
       const ns = this.renderNs(
         node,
@@ -240,21 +246,24 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
         defaultNs,
         defaultNsForPrefix,
         inclusiveNamespacesPrefixList,
+        lookup,
       );
       const res = ["<", node.tagName, ns.rendered, this.renderAttrs(node), ">"];
 
-      for (i = 0; i < node.childNodes.length; ++i) {
-        pfxCopy = prefixesInScope.slice(0);
+      const mark = lookup?.scope.mark() ?? 0;
+      for (let i = 0; i < node.childNodes.length; ++i) {
         res.push(
           /* eslint-disable-next-line deprecation/deprecation */
           this.processInner(
             node.childNodes[i],
-            pfxCopy,
+            prefixesInScope.slice(0),
             ns.newDefaultNs,
             defaultNsForPrefix,
             inclusiveNamespacesPrefixList,
+            lookup,
           ),
         );
+        lookup?.scope.restore(mark);
       }
 
       res.push("</", node.tagName, ">");
@@ -335,9 +344,11 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
         );
         if (inclusiveNamespaces.length !== 0) {
           warnUnlessExclusiveC14nNamespace(inclusiveNamespaces[0]);
+          // PrefixList is NMTOKENS, delimited by XML white space:
+          // https://www.w3.org/TR/xml-exc-c14n/#sec-Use
           inclusiveNamespacesPrefixList = (
             inclusiveNamespaces[0].getAttribute("PrefixList") || ""
-          ).split(" ");
+          ).split(/[ \t\r\n]+/);
         }
       }
     }
@@ -345,33 +356,45 @@ export class ExclusiveCanonicalization implements CanonicalizationOrTransformati
     /**
      * If you have a PrefixList then use it and the ancestors to add the necessary namespaces
      */
-    if (utils.isArrayHasLength(inclusiveNamespacesPrefixList)) {
-      inclusiveNamespacesPrefixList.forEach(function (prefix) {
-        if (ancestorNamespaces) {
-          ancestorNamespaces.forEach(function (ancestorNamespace) {
-            if (prefix === "#default" && ancestorNamespace.prefix === "") {
-              if (!elem.hasAttribute("xmlns")) {
-                elem.setAttributeNS(
-                  "http://www.w3.org/2000/xmlns/",
-                  "xmlns",
-                  ancestorNamespace.namespaceURI,
-                );
-              }
-            } else if (prefix === ancestorNamespace.prefix) {
-              elem.setAttributeNS(
-                "http://www.w3.org/2000/xmlns/",
-                `xmlns:${prefix}`,
-                ancestorNamespace.namespaceURI,
-              );
-            }
-          });
+    const inclusivePrefixes = new Set(
+      Array.isArray(inclusiveNamespacesPrefixList)
+        ? inclusiveNamespacesPrefixList.filter((prefix) => prefix !== "")
+        : [],
+    );
+    const ancestorBindings = new Map(
+      ancestorNamespaces.map(({ prefix, namespaceURI }) => [prefix, namespaceURI]),
+    );
+    const ancestorDefaultNs = ancestorNamespaces.find(({ prefix }) => prefix === "")?.namespaceURI;
+    for (const prefix of inclusivePrefixes) {
+      if (prefix === "#default") {
+        if (ancestorDefaultNs !== undefined && !elem.hasAttribute("xmlns")) {
+          elem.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", ancestorDefaultNs);
         }
-      });
+        continue;
+      }
+      const namespaceURI = ancestorBindings.get(prefix);
+      if (namespaceURI !== undefined) {
+        elem.setAttributeNS("http://www.w3.org/2000/xmlns/", `xmlns:${prefix}`, namespaceURI);
+      }
     }
+
+    // An override may read or change the lists, so it still gets them. A JavaScript caller may give
+    // the PrefixList as a string, which has no prefixes to index.
+    const usesLists =
+      utils.overridesInternals(this, ExclusiveCanonicalization.prototype) ||
+      !Array.isArray(inclusiveNamespacesPrefixList);
+    const lookup = usesLists ? undefined : { scope: new NamespaceScope(), inclusivePrefixes };
 
     return utils.insideProcess(this, ExclusiveCanonicalization.prototype, () =>
       /* eslint-disable-next-line deprecation/deprecation */
-      this.processInner(node, [], defaultNs, defaultNsForPrefix, inclusiveNamespacesPrefixList),
+      this.processInner(
+        node,
+        [],
+        defaultNs,
+        defaultNsForPrefix,
+        inclusiveNamespacesPrefixList,
+        lookup,
+      ),
     );
   }
 

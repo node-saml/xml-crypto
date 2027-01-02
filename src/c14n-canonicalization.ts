@@ -4,6 +4,7 @@ import type {
   NamespacePrefix,
   RenderedNamespace,
 } from "./types";
+import { NamespaceScope } from "./namespace-scope";
 import * as utils from "./utils";
 import * as isDomNode from "@xmldom/is-dom-node";
 
@@ -85,6 +86,7 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
    * @param ancestorNamespaces Import ancestor namespaces if it is specified
    * @param namespacesInScope The namespaces bound on this node's output ancestors, nearest last.
    *   Without it, a prefix in `prefixesInScope` counts as in scope whatever it is bound to.
+   * @param scope Replaces `prefixesInScope` and `namespacesInScope` when {@link process} gives it.
    * @deprecated Will be private in 7.0. Call {@link process} instead of calling or overriding it.
    * @api private
    */
@@ -95,6 +97,7 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
     defaultNsForPrefix: string,
     ancestorNamespaces: NamespacePrefix[],
     namespacesInScope?: NamespacePrefix[],
+    scope?: NamespaceScope,
   ): RenderedNamespace {
     utils.warnOutsideProcess(this);
     let i;
@@ -104,12 +107,20 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
     const nsListToRender: { prefix: string; namespaceURI: string }[] = [];
     const currNs = node.namespaceURI || "";
 
-    const isInScope = (prefix: string, namespaceURI: string) =>
-      namespacesInScope
+    const isInScope = (prefix: string, namespaceURI: string) => {
+      if (scope) {
+        return scope.isBound(prefix, namespaceURI);
+      }
+      return namespacesInScope
         ? utils.isPrefixInScope(namespacesInScope, prefix, namespaceURI)
         : prefixesInScope.indexOf(prefix) !== -1;
+    };
     const renderDeclaration = (prefix: string, namespaceURI: string) => {
       nsListToRender.push({ prefix, namespaceURI });
+      if (scope) {
+        scope.bind(prefix, namespaceURI);
+        return;
+      }
       prefixesInScope.push(prefix);
       namespacesInScope?.push({ prefix, namespaceURI });
     };
@@ -169,12 +180,14 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
     if (utils.isArrayHasLength(ancestorNamespaces)) {
       // The apex's own declaration shadows an ancestor's binding of the same prefix, default
       // included. https://www.w3.org/TR/REC-xml-names/#scoping
+      const renderedPrefixes = new Set(nsListToRender.map((ns) => ns.prefix));
       for (const ancestorNamespace of ancestorNamespaces) {
         const isShadowed =
-          nsListToRender.some((ns) => ns.prefix === ancestorNamespace.prefix) ||
+          renderedPrefixes.has(ancestorNamespace.prefix) ||
           (!ancestorNamespace.prefix && localDefaultNs !== null);
 
         if (!isShadowed) {
+          renderedPrefixes.add(ancestorNamespace.prefix);
           nsListToRender.push(ancestorNamespace);
           if (!ancestorNamespace.prefix) {
             newDefaultNs = ancestorNamespace.namespaceURI;
@@ -210,6 +223,7 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
     defaultNsForPrefix,
     ancestorNamespaces,
     namespacesInScope?: NamespacePrefix[],
+    scope?: NamespaceScope,
   ) {
     utils.warnOutsideProcess(this);
     if (isDomNode.isDocumentNode(node)) {
@@ -232,6 +246,7 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
               defaultNsForPrefix,
               ancestorNamespaces,
               namespacesInScope,
+              scope,
             ),
           );
         }
@@ -249,8 +264,6 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
     }
 
     if (isDomNode.isElementNode(node)) {
-      let i;
-      let pfxCopy;
       /* eslint-disable-next-line deprecation/deprecation */
       const ns = this.renderNs(
         node,
@@ -259,22 +272,25 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
         defaultNsForPrefix,
         ancestorNamespaces,
         namespacesInScope,
+        scope,
       );
       const res = ["<", node.tagName, ns.rendered, this.renderAttrs(node), ">"];
 
-      for (i = 0; i < node.childNodes.length; ++i) {
-        pfxCopy = prefixesInScope.slice(0);
+      const mark = scope?.mark() ?? 0;
+      for (let i = 0; i < node.childNodes.length; ++i) {
         res.push(
           /* eslint-disable-next-line deprecation/deprecation */
           this.processInner(
             node.childNodes[i],
-            pfxCopy,
+            prefixesInScope.slice(0),
             ns.newDefaultNs,
             defaultNsForPrefix,
             [],
             namespacesInScope?.slice(0),
+            scope,
           ),
         );
+        scope?.restore(mark);
       }
 
       res.push("</", node.tagName, ">");
@@ -345,8 +361,13 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
     if (isDomNode.isElementNode(node) && inheritedXmlAttributes.length > 0) {
       const clone = node.cloneNode(true);
       isDomNode.assertIsElementNode(clone);
+      const ownXmlAttributes = new Set(
+        Array.from(clone.attributes)
+          .filter(({ namespaceURI }) => namespaceURI === "http://www.w3.org/XML/1998/namespace")
+          .map(({ localName }) => localName),
+      );
       for (const attr of inheritedXmlAttributes) {
-        if (!clone.hasAttributeNS("http://www.w3.org/XML/1998/namespace", attr.localName)) {
+        if (!ownXmlAttributes.has(attr.localName)) {
           clone.setAttributeNS(
             "http://www.w3.org/XML/1998/namespace",
             `xml:${attr.localName}`,
@@ -357,20 +378,20 @@ export class C14nCanonicalization implements CanonicalizationOrTransformationAlg
       canonicalNode = clone;
     }
 
-    const prefixesInScope: string[] = [];
-    for (let i = 0; i < ancestorNamespaces.length; i++) {
-      prefixesInScope.push(ancestorNamespaces[i].prefix);
-    }
+    // An override may read or change the lists, so it still gets them.
+    const usesLists = utils.overridesInternals(this, C14nCanonicalization.prototype);
+    const scope = usesLists ? undefined : new NamespaceScope(ancestorNamespaces);
 
     return utils.insideProcess(this, C14nCanonicalization.prototype, () =>
       /* eslint-disable-next-line deprecation/deprecation */
       this.processInner(
         canonicalNode,
-        prefixesInScope,
+        usesLists ? ancestorNamespaces.map(({ prefix }) => prefix) : [],
         defaultNs,
         defaultNsForPrefix,
         ancestorNamespaces,
-        ancestorNamespaces.slice(),
+        usesLists ? ancestorNamespaces.slice() : undefined,
+        scope,
       ),
     );
   }

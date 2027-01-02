@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as xmldom from "@xmldom/xmldom";
 import { expect } from "chai";
-import { SignedXml } from "../src/index";
+import { C14nCanonicalization, SignedXml } from "../src/index";
 
 const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const inclusiveC14n = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
@@ -206,5 +206,38 @@ describe("inherited context in signed references", function () {
     ).to.equal(
       '<p:item xmlns="urn:default" xmlns:p="urn:item"><p:child>one</p:child><p:empty xmlns="">two</p:empty></p:item>',
     );
+  });
+});
+
+describe("Work for inherited xml attributes", function () {
+  it("grows with the inherited plus the own attributes, not with their product", function () {
+    const size = 200;
+    const attributes = (name: string) =>
+      Array.from({ length: size }, (_, index) => `xml:${name}${index}=""`).join(" ");
+    const doc = new xmldom.DOMParser().parseFromString(
+      `<root ${attributes("inherited")}><x ${attributes("own")}/></root>`,
+    );
+    const element = doc.getElementsByTagName("x")[0];
+    let reads = 0;
+    const cloneNode = element.cloneNode.bind(element);
+    element.cloneNode = (deep) => {
+      const clone = cloneNode(deep) as Element;
+      for (const attr of Array.from(clone.attributes)) {
+        const { localName } = attr;
+        Object.defineProperty(attr, "localName", {
+          get() {
+            reads += 1;
+            return localName;
+          },
+        });
+      }
+      return clone;
+    };
+
+    const canonical = new C14nCanonicalization().process(element, {});
+
+    expect(canonical.match(/ xml:(inherited|own)/g)).to.have.length(2 * size);
+    // Room to sort the attributes, but not to search them for each inherited one.
+    expect(reads).to.be.at.most(50 * size);
   });
 });

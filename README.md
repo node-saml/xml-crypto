@@ -162,6 +162,10 @@ JavaScript users get no signal until the names go away.
 deprecated and will be private in 7.0; call `process()` instead. Calling either one from outside
 `process()`, or overriding one in a subclass, prints a `DeprecationWarning`.
 
+Do not override them in a canonicalizer that verifies documents from untrusted sources. A subclass
+that does is much slower for a document with many namespaces, and an attacker can use that to block
+your application. Override `process()` instead.
+
 `toPem`, `pemToDer`, `pemCertificates`, `normalizePem` and `findAncestorNs` are **not**
 deprecated and stay exported.
 
