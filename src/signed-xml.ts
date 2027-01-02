@@ -29,6 +29,12 @@ import * as utils from "./utils";
 
 type SigningReferenceTarget = { node: Element; digestValue?: string };
 type UnsignedSignature = { doc: Document; insertSignatureValue: () => void };
+type UnverifiedSignature = {
+  signer: SignatureAlgorithm;
+  key: crypto.KeyLike;
+  unverifiedSignedInfoCanon: string;
+  validateReferences: () => boolean;
+};
 type C14nOptionsWithXmlAttributes = CanonicalizationOrTransformationAlgorithmProcessOptions & {
   ancestorXmlAttributes?: utils.InheritedXmlAttribute[];
 };
@@ -377,8 +383,9 @@ export class SignedXml {
    * Validates the signature of the provided XML document synchronously using the configured key info provider.
    *
    * @param xml The XML document containing the signature to be validated.
-   * @returns `true` if the signature is valid
-   * @throws Error if no key info resolver is provided.
+   * @returns `true` if the signature is valid, and `false` if the signature value is correct but a
+   *   reference does not validate
+   * @throws Error if the signature value is incorrect, or if no key info resolver is provided.
    */
   checkSignature(xml: string): boolean;
   /**
@@ -403,18 +410,17 @@ export class SignedXml {
       warnCallbackForm();
     }
 
-    const pending = this.validateReferences(xml, callback);
+    const pending = this.loadSignedInfo(xml, callback);
     if (!pending) {
-      return pending;
+      return;
     }
-    const { signer, key, unverifiedSignedInfoCanon, accept } = pending;
+    const { signer, key, unverifiedSignedInfoCanon, validateReferences } = pending;
 
     if (!callback) {
       if (signer.verifySignature(unverifiedSignedInfoCanon, key, this.signatureValue) !== true) {
         throw this.invalidSignature();
       }
-      accept();
-      return true;
+      return validateReferences();
     }
 
     let answered = false;
@@ -428,8 +434,17 @@ export class SignedXml {
       } else if (isValid !== true) {
         callback(this.invalidSignature());
       } else {
-        accept();
-        callback(null, true);
+        // When the algorithm answers later, nobody could catch an error thrown here.
+        let referencesAreValid = false;
+        let referenceError = new Error("Could not validate all references");
+        try {
+          referencesAreValid = validateReferences();
+        } catch (err) {
+          if (err instanceof Error) {
+            referenceError = err;
+          }
+        }
+        callback(referencesAreValid ? null : referenceError, referencesAreValid);
       }
     };
     /* eslint-disable-next-line deprecation/deprecation */
@@ -457,11 +472,7 @@ export class SignedXml {
    *   is provided.
    */
   async checkSignatureAsync(xml: string): Promise<boolean> {
-    const pending = this.validateReferences(xml);
-    if (!pending) {
-      return false;
-    }
-    const { signer, key, unverifiedSignedInfoCanon, accept } = pending;
+    const { signer, key, unverifiedSignedInfoCanon, validateReferences } = this.loadSignedInfo(xml);
 
     const isValid =
       typeof signer.verifySignatureAsync === "function"
@@ -470,8 +481,7 @@ export class SignedXml {
     if (isValid !== true) {
       throw this.invalidSignature();
     }
-    accept();
-    return true;
+    return validateReferences();
   }
 
   private invalidSignature(): Error {
@@ -479,13 +489,14 @@ export class SignedXml {
     return new Error(`invalid signature: the signature value ${this.signatureValue} is incorrect`);
   }
 
-  // Core validation up to the signature over `SignedInfo`, which is left to the caller because the
-  // signature algorithm may answer later. Returns `false`, or nothing once the callback has the
-  // reason, when a reference does not validate.
-  private validateReferences(
+  // Call `validateReferences` only after the signature value is verified. Until then, an attacker
+  // chooses the references: https://www.w3.org/TR/xmldsig-bestpractices/#denial-of-service
+  private loadSignedInfo(xml: string): UnverifiedSignature;
+  private loadSignedInfo(
     xml: string,
     callback?: (error: Error | null, isValid?: boolean) => void,
-  ) {
+  ): UnverifiedSignature | undefined;
+  private loadSignedInfo(xml: string, callback?: (error: Error | null, isValid?: boolean) => void) {
     // Nothing this check has not authenticated may be visible, even if it throws partway. Success
     // adds to what earlier successful checks on this instance published.
     const earlierSignedReferences = this.signedReferences;
@@ -511,7 +522,6 @@ export class SignedXml {
       throw new Error("Canonical signed info cannot be empty");
     }
 
-    // unsigned, verify later to keep with consistent callback behavior
     const parsedUnverifiedSignedInfo = new xmldom.DOMParser().parseFromString(
       unverifiedSignedInfoCanon,
       "text/xml",
@@ -544,45 +554,61 @@ export class SignedXml {
       this.loadReference(reference);
     }
 
-    const canonReferences: string[] = [];
-    for (const ref of this.references) {
-      const canonXml = this.validateReference(ref, doc);
-      if (canonXml === undefined) {
-        // TODO: add this breaking change here later on for even more security: `this.references = [];`
+    // Application code runs from here until the references are validated. It may change what
+    // `getReferences()` returns, or load another signature.
+    const { signatureNode } = this;
+    const pendingReferences = this.references.map((ref) => ({
+      ref,
+      signedRef: this.copyLoadedReference(ref),
+    }));
 
-        if (callback) {
-          callback(new Error("Could not validate all references"), false);
-          return;
-        }
-
-        // We return false because some references validated, but not all
-        // We should actually be throwing an error here, but that would be a breaking change
-        // See https://www.w3.org/TR/xmldsig-core/#sec-CoreValidation
-        return false;
-      }
-      canonReferences.push(canonXml);
-    }
-
-    // (Stage B authentication step, show that the `signedInfoCanon` is signed)
-
-    // First find the key & signature algorithm, these should match
-    // Stage B: Take the signature algorithm and key and verify the `SignatureValue` against the canonicalized `SignedInfo`
     const signer = this.findSignatureAlgorithm(this.signatureAlgorithm);
     const key = this.getCertFromKeyInfo(this.keyInfo) || this.publicCert || this.privateKey;
     if (key == null) {
       throw new Error("KeyInfo or publicCert or privateKey is required to validate signature");
     }
 
-    // An asynchronous algorithm may answer after another check has replaced `this.references`.
-    const loadedReferences = this.references;
-    const accept = () => {
-      this.signedReferences = [...earlierSignedReferences, ...canonReferences];
-      loadedReferences.forEach((ref, index) => {
-        ref.signedReference = canonReferences[index];
-      });
+    const validateReferences = (): boolean => {
+      const currentSignatureNode = this.signatureNode;
+      this.signatureNode = signatureNode;
+      try {
+        const canonReferences: string[] = [];
+        for (const { ref, signedRef } of pendingReferences) {
+          const canonXml = this.validateReference(signedRef, doc);
+          Object.assign(ref, signedRef);
+          if (canonXml === undefined) {
+            // TODO: add this breaking change here later on for even more security: `this.references = [];`
+
+            // We should actually be throwing an error here, but that would be a breaking change
+            // See https://www.w3.org/TR/xmldsig-core/#sec-CoreValidation
+            return false;
+          }
+          canonReferences.push(canonXml);
+        }
+
+        pendingReferences.forEach(({ ref }, index) => {
+          ref.signedReference = canonReferences[index];
+        });
+        this.signedReferences = [...earlierSignedReferences, ...canonReferences];
+        return true;
+      } finally {
+        this.signatureNode = currentSignatureNode;
+      }
     };
 
-    return { signer, key, unverifiedSignedInfoCanon, accept };
+    return { signer, key, unverifiedSignedInfoCanon, validateReferences };
+  }
+
+  private copyLoadedReference(ref: Reference): Reference {
+    const copy = { ...ref, transforms: [...ref.transforms] };
+    const prefixLists = this.loadedPrefixLists.get(ref);
+    if (prefixLists) {
+      this.loadedPrefixLists.set(
+        copy,
+        prefixLists.map((prefixes) => [...prefixes]),
+      );
+    }
+    return copy;
   }
 
   private getCanonSignedInfoXml(doc: Document) {
