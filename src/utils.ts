@@ -582,9 +582,10 @@ function isElementSubset(docSubset: Node[]): docSubset is Element[] {
 export function findAncestorNsForElement(node: Element): NamespacePrefix[] {
   const ancestorNs = collectAncestorNamespaces(node);
   const ancestorNsWithoutDuplicate: NamespacePrefix[] = [];
+  const seenPrefixes = new Set<string>();
   for (const ns of ancestorNs) {
-    const isDuplicate = ancestorNsWithoutDuplicate.some((seen) => seen.prefix === ns.prefix);
-    if (!isDuplicate) {
+    if (!seenPrefixes.has(ns.prefix)) {
+      seenPrefixes.add(ns.prefix);
       ancestorNsWithoutDuplicate.push(ns);
     }
   }
@@ -652,12 +653,16 @@ const warnCanonicalizationInternals = deprecate(
 
 const canonicalizationsInProcess = new WeakSet<object>();
 
+export function overridesInternals(canonicalization: object, ownMethods: object): boolean {
+  return ["renderNs", "processInner"].some(
+    (method) => Reflect.get(canonicalization, method) !== Reflect.get(ownMethods, method),
+  );
+}
+
 // process() goes on calling renderNs() and processInner(), so that an override of either still
 // takes effect. That leaves an override, and a call from anywhere else, as the uses to warn about.
 export function insideProcess<T>(canonicalization: object, ownMethods: object, run: () => T): T {
-  const isOverridden = (method: string) =>
-    Reflect.get(canonicalization, method) !== Reflect.get(ownMethods, method);
-  if (["renderNs", "processInner"].some(isOverridden)) {
+  if (overridesInternals(canonicalization, ownMethods)) {
     warnCanonicalizationInternals();
   }
 
