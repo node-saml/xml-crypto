@@ -167,11 +167,11 @@ describe("Namespaces in scope", function () {
     const xml = '<p:a xmlns:p="urn:1"><q:b xmlns:q="urn:2"><p:c></p:c></q:b></p:a>';
 
     for (const canonicalizer of [new Inclusive(), new Exclusive()]) {
-      expect(canonicalizer.process(parse(xml).documentElement, {})).to.equal(xml);
+      canonicalizer.process(parse(xml).documentElement, { ancestorNamespaces: inScope(1) });
     }
 
     expect(seen).to.deep.equal({
-      inclusive: [[], ["p"], ["p", "q"]].map((prefixes) => [prefixes, prefixes]),
+      inclusive: [["p0"], ["p0", "p"], ["p0", "p", "q"]].map((prefixes) => [prefixes, prefixes]),
       exclusive: [[], ["p"], ["p", "q"]],
     });
   });

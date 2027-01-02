@@ -148,6 +148,16 @@ describe("Output for an InclusiveNamespaces PrefixList", function () {
     );
   });
 
+  it("does not read a PrefixList given as a string as a list of letters", function () {
+    const options = JSON.parse(
+      '{ "inclusiveNamespacesPrefixList": "ab", "ancestorNamespaces": [{ "prefix": "a", "namespaceURI": "urn:a" }] }',
+    );
+
+    expect(new ExclusiveCanonicalization().process(parseElement("<x/>"), options)).to.equal(
+      "<x></x>",
+    );
+  });
+
   it("splits the PrefixList of a CanonicalizationMethod on any XML white space", function () {
     const xml =
       `<x><CanonicalizationMethod><InclusiveNamespaces xmlns="${exclusiveC14n}" PrefixList="p0&#9;p1&#13;&#10;p2"/>` +
