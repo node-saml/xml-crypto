@@ -9,11 +9,11 @@ import {
   SignedXml,
   findAncestorNs,
 } from "../src/index";
+import { Counter, countReads, expectNoProductGrowth } from "./work-growth";
 
 const inclusiveC14n = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const privateKey = readFileSync("./test/static/client.pem");
 const publicCert = readFileSync("./test/static/client_public.pem");
-const size = 200;
 
 const inScope = (count: number): NamespacePrefix[] =>
   Array.from({ length: count }, (_, index) => ({
@@ -26,19 +26,6 @@ const declare = (count: number) =>
     .join(" ");
 const parse = (xml: string) => new DOMParser().parseFromString(xml);
 
-// Namespaces that count how often canonicalization looks at them.
-function countReads(namespaces: NamespacePrefix[]) {
-  const counter = { reads: 0 };
-  const counted = namespaces.map(({ prefix, namespaceURI }) => ({
-    get prefix() {
-      counter.reads += 1;
-      return prefix;
-    },
-    namespaceURI,
-  }));
-  return { counter, counted };
-}
-
 function selectX(doc: Document): Element {
   return doc.getElementsByTagName("x")[0];
 }
@@ -46,74 +33,78 @@ function selectX(doc: Document): Element {
 // Exclusive canonicalization has the same lookup, but builds its own list of namespaces, so a
 // caller cannot observe the work there.
 describe("Work for the namespaces in scope", function () {
-  // Room to sort the namespaces in every canonicalization, but not to search them for each element.
-  const linear = 50 * (size + size);
-
-  const siblings = "<p0:y/>".repeat(size);
-  const nested = "<p0:y>".repeat(size) + "</p0:y>".repeat(size);
-  const attributes = '<y p0:a=""/>'.repeat(size);
+  const siblings = (size: number) => "<p0:y/>".repeat(size);
+  const nested = (size: number) => "<p0:y>".repeat(size) + "</p0:y>".repeat(size);
+  const attributes = (size: number) => '<y p0:a=""/>'.repeat(size);
 
   for (const [shape, content] of Object.entries({ siblings, nested, attributes })) {
     it(`grows with the elements plus the namespaces, not with their product: ${shape}`, function () {
-      const { counter, counted } = countReads(inScope(size));
-      const doc = parse(`<root ${declare(size)}><x>${content}</x></root>`);
+      expectNoProductGrowth((size) => {
+        const counter = { reads: 0 };
+        const doc = parse(`<root ${declare(size)}><x>${content(size)}</x></root>`);
 
-      new C14nCanonicalization().process(selectX(doc), { ancestorNamespaces: counted });
+        new C14nCanonicalization().process(selectX(doc), {
+          ancestorNamespaces: countReads(inScope(size), counter),
+        });
 
-      expect(counter.reads).to.be.at.most(linear);
+        return counter.reads;
+      });
     });
   }
 
-  // A verifier that counts how often canonicalization looks at the namespaces in scope.
-  function createCountingVerifier() {
-    const counters: { reads: number }[] = [];
+  function createCountingVerifier(counter: Counter) {
     const sig = new SignedXml({ publicCert });
     sig.CanonicalizationAlgorithms[inclusiveC14n] = class extends C14nCanonicalization {
       process(node: Node, options: CanonicalizationOrTransformationAlgorithmProcessOptions) {
-        const { counter, counted } = countReads(options.ancestorNamespaces ?? []);
-        counters.push(counter);
-        return super.process(node, { ...options, ancestorNamespaces: counted });
+        const ancestorNamespaces = countReads(options.ancestorNamespaces ?? [], counter);
+        return super.process(node, { ...options, ancestorNamespaces });
       }
     };
-    return { sig, reads: () => counters.reduce((total, counter) => total + counter.reads, 0) };
+    return sig;
   }
 
-  it("stays small for a forged signature with many elements in the SignedInfo", function () {
-    const xml =
-      `<root ${declare(size)}><x Id="a"/>` +
-      '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo>' +
-      `<CanonicalizationMethod Algorithm="${inclusiveC14n}"/>` +
-      '<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>' +
-      `<Reference URI="#a"><Transforms><Transform Algorithm="${inclusiveC14n}"/></Transforms>` +
-      '<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference>' +
-      `${siblings}</SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></root>`;
-    const { sig, reads } = createCountingVerifier();
-    sig.loadSignature(sig.findSignatures(parse(xml))[0]);
+  it("does not grow with the product for a forged signature with many elements in the SignedInfo", function () {
+    expectNoProductGrowth((size) => {
+      const xml =
+        `<root ${declare(size)}><x Id="a"/>` +
+        '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo>' +
+        `<CanonicalizationMethod Algorithm="${inclusiveC14n}"/>` +
+        '<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>' +
+        `<Reference URI="#a"><Transforms><Transform Algorithm="${inclusiveC14n}"/></Transforms>` +
+        '<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AAAA</DigestValue></Reference>' +
+        `${siblings(size)}</SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></root>`;
+      const counter = { reads: 0 };
+      const sig = createCountingVerifier(counter);
+      sig.loadSignature(sig.findSignatures(parse(xml))[0]);
 
-    expect(() => sig.checkSignature(xml)).to.throw(/invalid signature/);
+      expect(() => sig.checkSignature(xml)).to.throw(/invalid signature/);
 
-    expect(reads()).to.be.at.most(linear);
+      return counter.reads;
+    });
   });
 
-  it("stays small for a valid signature over many elements", function () {
-    const signer = new SignedXml({
-      privateKey,
-      canonicalizationAlgorithm: inclusiveC14n,
-      signatureAlgorithm: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
-    });
-    signer.addReference({
-      xpath: "//*[local-name(.)='x']",
-      transforms: [inclusiveC14n],
-      digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
-    });
-    signer.computeSignature(`<root ${declare(size)}><x Id="a">${siblings}</x></root>`);
-    const signed = signer.getSignedXml();
-    const { sig, reads } = createCountingVerifier();
-    sig.loadSignature(sig.findSignatures(parse(signed))[0]);
+  it("does not grow with the product for a valid signature over many elements", function () {
+    expectNoProductGrowth((size) => {
+      const signer = new SignedXml({
+        privateKey,
+        canonicalizationAlgorithm: inclusiveC14n,
+        signatureAlgorithm: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+      });
+      signer.addReference({
+        xpath: "//*[local-name(.)='x']",
+        transforms: [inclusiveC14n],
+        digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+      });
+      signer.computeSignature(`<root ${declare(size)}><x Id="a">${siblings(size)}</x></root>`);
+      const signed = signer.getSignedXml();
+      const counter = { reads: 0 };
+      const sig = createCountingVerifier(counter);
+      sig.loadSignature(sig.findSignatures(parse(signed))[0]);
 
-    expect(sig.checkSignature(signed)).to.equal(true);
+      expect(sig.checkSignature(signed)).to.equal(true);
 
-    expect(reads()).to.be.at.most(linear);
+      return counter.reads;
+    });
   });
 });
 
@@ -177,6 +168,7 @@ describe("Namespaces in scope", function () {
   });
 
   it("keep the nearest binding when many ancestors declare them", function () {
+    const size = 200;
     const doc = parse(`<root ${declare(size)}><middle xmlns:p1="urn:nearest"><x/></middle></root>`);
 
     const namespaces = findAncestorNs(doc, "//x");
