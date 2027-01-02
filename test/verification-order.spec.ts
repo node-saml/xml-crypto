@@ -209,6 +209,26 @@ describe("Verification order", function () {
       expect(sig.getSignedReferences()).to.deep.equal([]);
     });
 
+    it("gives the callback the result and every signed reference", function (done) {
+      const { sig } = createVerifier(signed);
+      answerLater(sig);
+
+      /* eslint-disable-next-line deprecation/deprecation */
+      sig.checkSignature(signed, (error, isValid) => {
+        try {
+          expect(error).to.equal(null);
+          expect(isValid).to.equal(true);
+          expect(sig.getSignedReferences()).to.deep.equal([
+            '<x Id="a">one</x>',
+            '<x Id="b">two</x>',
+          ]);
+          done();
+        } catch (failure) {
+          done(failure);
+        }
+      });
+    });
+
     it("gives the callback an error when one reference is wrong", function (done) {
       const xml = signed.replace("two", "changed");
       const { sig } = createVerifier(xml);
