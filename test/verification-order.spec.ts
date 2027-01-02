@@ -192,6 +192,22 @@ describe("Verification order", function () {
     });
   });
 
+  it("gives the callback one error when the loaded signature has lost its references", function () {
+    const sig = new SignedXml({ publicCert });
+    const signature = sig.findSignatures(new DOMParser().parseFromString(signed))[0] as Element;
+    sig.loadSignature(signature);
+    for (const reference of Array.from(signature.getElementsByTagName("Reference"))) {
+      reference.parentNode?.removeChild(reference);
+    }
+
+    const answers: unknown[][] = [];
+    /* eslint-disable-next-line deprecation/deprecation */
+    sig.checkSignature(signed, (error, isValid) => answers.push([error?.message, isValid]));
+
+    expect(answers).to.deep.equal([["could not find any Reference elements", false]]);
+    expect(sig.getSignedReferences()).to.deep.equal([]);
+  });
+
   describe("when the signature value is right", function () {
     it("accepts the document and returns every signed reference", function () {
       const { sig, work } = createVerifier(signed);
