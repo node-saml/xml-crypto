@@ -1,3 +1,5 @@
+/// <reference lib="dom" preserve="true" />
+
 import { X509Certificate, createPrivateKey } from "crypto";
 import * as xpath from "xpath";
 import type { NamespacePrefix, PemLabel } from "./types";

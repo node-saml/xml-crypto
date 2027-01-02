@@ -1,5 +1,8 @@
 import { SignedXml, type ErrorFirstCallback } from "../src/index";
 import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import * as ts from "typescript";
 import { expect } from "chai";
 
 describe("Callback invocation", function () {
@@ -42,5 +45,62 @@ describe("Callback invocation", function () {
 
     expect(outcomes).to.deep.equal(["error"]);
     expect(sig.getSignedXml()).to.equal("");
+  });
+});
+
+describe("Published TypeScript declarations", function () {
+  this.timeout(15000);
+
+  it("type-checks emitted declarations when consumer tsconfig omits the dom lib", function () {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xml-crypto-dts-"));
+    try {
+      const configPath = path.resolve(__dirname, "../tsconfig.json");
+      const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+      const parsed = ts.parseJsonConfigFileContent(
+        configFile.config,
+        ts.sys,
+        path.dirname(configPath),
+      );
+      const emitProgram = ts.createProgram(parsed.fileNames, {
+        ...parsed.options,
+        outDir: tmpDir,
+        declaration: true,
+        emitDeclarationOnly: true,
+        sourceMap: false,
+      });
+      const emitResult = emitProgram.emit();
+      expect(emitResult.emitSkipped).to.equal(false);
+
+      const consumerEntry = path.join(tmpDir, "consumer.ts");
+      fs.writeFileSync(
+        consumerEntry,
+        [
+          'import { SignedXml, C14nCanonicalization, ExclusiveCanonicalization } from "./index";',
+          'import { EnvelopedSignature } from "./enveloped-signature";',
+          "export const signer = new SignedXml();",
+          "export const c14n = new C14nCanonicalization();",
+          "export const exc = new ExclusiveCanonicalization();",
+          "export const env = new EnvelopedSignature();",
+        ].join("\n"),
+      );
+
+      const checkProgram = ts.createProgram([consumerEntry], {
+        lib: ["lib.es2020.d.ts"],
+        types: ["node"],
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        strict: true,
+        skipLibCheck: false,
+        noEmit: true,
+      });
+      const diagnostics = ts.getPreEmitDiagnostics(checkProgram).map((d) => {
+        const rel = d.file ? path.relative(tmpDir, d.file.fileName) : "<global>";
+        return `${rel}: TS${d.code} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+      });
+
+      expect(diagnostics).to.deep.equal([]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

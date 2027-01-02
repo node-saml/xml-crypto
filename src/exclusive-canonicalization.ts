@@ -1,3 +1,5 @@
+/// <reference lib="dom" preserve="true" />
+
 import type {
   CanonicalizationOrTransformationAlgorithm,
   CanonicalizationOrTransformationAlgorithmProcessOptions,
