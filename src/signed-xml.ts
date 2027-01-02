@@ -489,11 +489,8 @@ export class SignedXml {
     return new Error(`invalid signature: the signature value ${this.signatureValue} is incorrect`);
   }
 
-  // Everything that verifying the signature over `SignedInfo` needs. The caller verifies it, because
-  // the algorithm may answer later, and calls `validateReferences` only if it is valid: until then
-  // an attacker chooses the references, and so how much work they take.
-  // https://www.w3.org/TR/xmldsig-bestpractices/#denial-of-service
-  // Returns nothing once the callback has the reason it stopped.
+  // Call `validateReferences` only after the signature value is verified. Until then, an attacker
+  // chooses the references: https://www.w3.org/TR/xmldsig-bestpractices/#denial-of-service
   private loadSignedInfo(xml: string): UnverifiedSignature;
   private loadSignedInfo(
     xml: string,
