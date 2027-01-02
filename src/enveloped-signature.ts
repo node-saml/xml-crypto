@@ -1,3 +1,5 @@
+/// <reference lib="dom" preserve="true" />
+
 import * as xpath from "xpath";
 import * as isDomNode from "@xmldom/is-dom-node";
 import { isDescendantOf } from "./utils";

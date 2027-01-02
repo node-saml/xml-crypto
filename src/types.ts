@@ -5,6 +5,7 @@
 //                          Max Chehab <https://github.com/maxchehab>
 
 /// <reference types="node" />
+/// <reference lib="dom" preserve="true" />
 
 import * as crypto from "crypto";
 
