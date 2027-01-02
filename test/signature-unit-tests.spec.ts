@@ -1063,7 +1063,7 @@ describe("Signature unit tests", function () {
         expect(
           () => sig.checkSignature(xml),
           "expected an error to be thrown because signatures couldn't be checked for validity",
-        ).to.throw();
+        ).to.throw(/^invalid signature: the signature value/);
         expect(sig.getSignedReferences().length).to.equal(0);
       }
 
@@ -1103,31 +1103,31 @@ describe("Signature unit tests", function () {
         throwsValidatingSignature("./test/static/invalid_signature - signature value.xml");
       });
 
-      it("fails invalid signature - hash", function () {
-        failInvalidSignature("./test/static/invalid_signature - hash.xml");
+      it("throws validating signature - hash", function () {
+        throwsValidatingSignature("./test/static/invalid_signature - hash.xml");
       });
 
-      it("fails invalid signature - non existing reference", function () {
-        failInvalidSignature("./test/static/invalid_signature - non existing reference.xml");
+      it("throws validating signature - non existing reference", function () {
+        throwsValidatingSignature("./test/static/invalid_signature - non existing reference.xml");
       });
 
       it("fails invalid signature - changed content", function () {
         failInvalidSignature("./test/static/invalid_signature - changed content.xml");
       });
 
-      it("fails invalid signature - wsu - invalid signature value", function () {
-        failInvalidSignature(
+      it("throws validating signature - wsu - invalid signature value", function () {
+        throwsValidatingSignature(
           "./test/static/invalid_signature - wsu - invalid signature value.xml",
           "wssecurity",
         );
       });
 
-      it("fails invalid signature - wsu - hash", function () {
-        failInvalidSignature("./test/static/invalid_signature - wsu - hash.xml", "wssecurity");
+      it("throws validating signature - wsu - hash", function () {
+        throwsValidatingSignature("./test/static/invalid_signature - wsu - hash.xml", "wssecurity");
       });
 
-      it("fails invalid signature - wsu - non existing reference", function () {
-        failInvalidSignature(
+      it("throws validating signature - wsu - non existing reference", function () {
+        throwsValidatingSignature(
           "./test/static/invalid_signature - wsu - non existing reference.xml",
           "wssecurity",
         );

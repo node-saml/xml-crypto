@@ -8,21 +8,28 @@ import * as isDomNode from "@xmldom/is-dom-node";
 describe("Signed references", function () {
   const exclusiveC14n = "http://www.w3.org/2001/10/xml-exc-c14n#";
   const rsaSha256 = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+  const sha256 = "http://www.w3.org/2001/04/xmlenc#sha256";
   const hmacSha1 = "http://www.w3.org/2000/09/xmldsig#hmac-sha1";
   const publicCert = fs.readFileSync("./test/static/client_public.pem");
 
   // Two references, so a check that fails on the second shows whether the first leaked.
-  function sign(): string {
+  function sign(secondDigestAlgorithm = sha256): string {
     const sig = new SignedXml({
       privateKey: fs.readFileSync("./test/static/client.pem"),
       canonicalizationAlgorithm: exclusiveC14n,
       signatureAlgorithm: rsaSha256,
     });
-    for (const name of ["assertion", "extensions"]) {
+    sig.HashAlgorithms[secondDigestAlgorithm] = class extends sig.HashAlgorithms[sha256] {
+      getAlgorithmName = () => secondDigestAlgorithm;
+    };
+    for (const [name, digestAlgorithm] of [
+      ["assertion", sha256],
+      ["extensions", secondDigestAlgorithm],
+    ]) {
       sig.addReference({
         xpath: `//*[local-name(.)='${name}']`,
         transforms: [exclusiveC14n],
-        digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+        digestAlgorithm,
       });
     }
     sig.computeSignature("<response><assertion>signed</assertion><extensions/></response>");
@@ -54,11 +61,7 @@ describe("Signed references", function () {
     ],
     [
       "the second Reference names an unsupported DigestMethod",
-      (xml) =>
-        xml.replace(
-          /(<Reference URI="#_1">.*?<DigestMethod Algorithm=")[^"]*/,
-          "$1urn:example:unknown",
-        ),
+      () => sign("urn:example:unknown"),
       { publicCert },
       "hash algorithm 'urn:example:unknown' is not supported",
     ],

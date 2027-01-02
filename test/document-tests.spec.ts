@@ -65,7 +65,9 @@ describe("Validated node references tests", function () {
   it("should not return references if the document is not validly signed", function () {
     const xml = fs.readFileSync("./test/static/invalid_signature - changed content.xml", "utf-8");
     const doc = new xmldom.DOMParser().parseFromString(xml);
-    const sig = new SignedXml();
+    const sig = new SignedXml({
+      publicCert: fs.readFileSync("./test/static/client_public.pem"),
+    });
     sig.loadSignature(sig.findSignatures(doc)[0]);
     const validSignature = sig.checkSignature(xml);
     expect(validSignature).to.be.false;
@@ -116,7 +118,9 @@ describe("Validated node references tests", function () {
   it("should return `null` if the selected node isn't validly signed", function () {
     const xml = fs.readFileSync("./test/static/invalid_signature - changed content.xml", "utf-8");
     const doc = new xmldom.DOMParser().parseFromString(xml);
-    const sig = new SignedXml();
+    const sig = new SignedXml({
+      publicCert: fs.readFileSync("./test/static/client_public.pem"),
+    });
     sig.loadSignature(sig.findSignatures(doc)[0]);
     const validSignature = sig.checkSignature(xml);
     expect(validSignature).to.be.false;
