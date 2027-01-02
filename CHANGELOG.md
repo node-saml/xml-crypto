@@ -1,6 +1,14 @@
 # Changelog
 
-## 6.4.3 (2027-01-02)
+## 6.4.4 (2027-01-02)
+
+### 🐛 Bug Fixes
+
+- [**bug**] [**security**] Look up namespaces without searching the whole list [#690](https://github.com/node-saml/xml-crypto/pull/690)
+
+---
+
+## v6.4.3 (2027-01-02)
 
 ### 🐛 Bug Fixes
 
