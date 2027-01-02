@@ -223,7 +223,10 @@ describe("Work for inherited xml attributes", function () {
       });
     }
     const cloneNode = element.cloneNode.bind(element);
-    element.cloneNode = (deep) => countAttributeReads(cloneNode(deep) as Element, counter);
+    // Not enumerable, because xmldom copies enumerable properties to the clone.
+    Object.defineProperty(element, "cloneNode", {
+      value: (deep?: boolean) => countAttributeReads(cloneNode(deep) as Element, counter),
+    });
     return element;
   }
 
